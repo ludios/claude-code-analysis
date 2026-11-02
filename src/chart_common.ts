@@ -1,6 +1,3 @@
-// Model-output: Claude Fable 5
-// Model-output: Claude Opus 5.5
-
 // Shared scaffolding for the self-contained uPlot chart pages: theme tokens,
 // page skeleton, and the client-side helpers (theming, tooltip placement,
 // layout-aware plot creation). Each page supplies its data, a make_plot()

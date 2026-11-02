@@ -1,5 +1,3 @@
-// Model-output: Claude Fable 5
-
 // Downloads every published version of the anthropic.claude-code VS Code
 // extension (one .vsix per version and target platform) so that the size of
 // the bundled `claude` binary can be studied over time.

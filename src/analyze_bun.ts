@@ -1,6 +1,3 @@
-// Model-output: Claude Fable 5
-// Model-output: Claude Opus 5.5
-
 // Breaks each linux-x64 `claude` binary into size components and writes one
 // JSONL row per version. The binary is a Bun single-file executable: an ELF
 // with the Bun/JavaScriptCore runtime plus an embedded "standalone module

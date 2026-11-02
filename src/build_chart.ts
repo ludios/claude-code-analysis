@@ -1,5 +1,3 @@
-// Model-output: Claude Fable 5
-
 // Builds a self-contained HTML page charting the size of the bundled `claude`
 // binary over time, one line per target platform, from data/vsix_sizes.jsonl.
 // uPlot and the data are inlined so the page works from file:// with no server.

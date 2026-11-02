@@ -1,5 +1,3 @@
-// Model-output: Claude Opus 5.5
-
 // Builds a self-contained HTML page charting the initial context size of an
 // interactive `claude` session over time, one line per model, from
 // data/initial_context.jsonl (linux-x64). The tooltip breaks each total into

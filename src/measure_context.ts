@@ -1,5 +1,3 @@
-// Model-output: Claude Opus 5.5
-
 // Measures the initial context of an interactive `claude` session (system
 // prompt, tool definitions, and the context messages injected around the
 // first user turn) for each linux-x64 binary and several models. Every

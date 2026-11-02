@@ -1,5 +1,3 @@
-// Model-output: Claude Fable 5
-
 // Builds a self-contained HTML page with a stacked area chart of what the
 // `claude` binary is made of over time (Bun runtime, JSC bytecode, JS bundle,
 // native addons, vendored assets, graph overhead), from the per-version

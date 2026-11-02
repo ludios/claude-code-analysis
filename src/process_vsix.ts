@@ -1,5 +1,3 @@
-// Model-output: Claude Fable 5
-
 // Reads every downloaded .vsix and emits one JSONL row per package with the
 // sizes of the archive, the bundled extension.js, and the bundled `claude`
 // binary (absent in platform-neutral "universal" packages). Release dates are

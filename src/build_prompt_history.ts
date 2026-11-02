@@ -1,5 +1,3 @@
-// Model-output: Claude Opus 5.5
-
 // Builds one git repository per measured model, prompt-history/<series>/,
 // from the requests that measure_context.ts saved: each commit is one
 // version's initial context for that model, dated at the version's release
