@@ -35,7 +35,7 @@ const SHORT_UNIT = 40;
  * in characters of canonical text. */
 const SNIPPET_LENGTH = 60;
 /** Number of MinHash slots in a unit's similarity signature. */
-const SIGNATURE_SLOTS = 64;
+const SIGNATURE_SLOTS = 128;
 /** Evidence that a top-level binding continues an old one: being declared
  * at the same place in identical units, the same in identical units as
  * short as `var x`, the same in paired units that differ, and each
@@ -335,22 +335,43 @@ function align_lcs(a: readonly string[], b: readonly string[], a_start: number, 
 }
 
 /**
+ * @param x a 32-bit value
+ * @returns it, mixed: MurmurHash3's finalizer
+ */
+function mix(x: number): number {
+	let h = x >>> 0;
+	h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+	h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+	return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** A seed for each signature slot's hash function. */
+const SLOT_SEEDS = Uint32Array.from({ length: SIGNATURE_SLOTS }, (_, s) => mix(s + 1));
+
+/**
  * @param text a unit's canonical text
- * @returns its MinHash signature over pairs of adjacent tokens
+ * @returns its MinHash signature over the multiset of pairs of adjacent
+ * tokens, each occurrence of a pair a distinct element: two units' equal
+ * slots estimate their weighted Jaccard similarity, which, unlike that of
+ * the sets of pairs, stays high for a big unit that changed in a few places
  */
 function signature(text: string): Uint32Array {
 	const slots = new Uint32Array(SIGNATURE_SLOTS).fill(0xffffffff);
 	const tokens = text.match(TOKEN) ?? [];
+	const seen = new Map<number, number>();
 	let previous = 0;
 	for (const token of tokens) {
 		let hash = 2166136261;
 		for (let c = 0; c < token.length; c++) {
 			hash = Math.imul(hash ^ token.charCodeAt(c), 16777619);
 		}
-		const pair = Math.imul(previous ^ hash, 0x9e3779b1) >>> 0;
+		const pair = mix(Math.imul(previous, 0x9e3779b1) ^ hash);
 		previous = hash;
+		const occurrence = (seen.get(pair) ?? 0) + 1;
+		seen.set(pair, occurrence);
+		const element = mix(pair ^ Math.imul(occurrence, 0x27d4eb2f));
 		for (let s = 0; s < SIGNATURE_SLOTS; s++) {
-			const slot = Math.imul(pair ^ Math.imul(s + 1, 0x85ebca6b), 0xc2b2ae35) >>> 0;
+			const slot = mix(element ^ SLOT_SEEDS[s]!);
 			if (slot < slots[s]!) {
 				slots[s] = slot;
 			}
