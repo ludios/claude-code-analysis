@@ -43,11 +43,14 @@ export class HistoryWriter {
 	readonly #identity: string;
 	readonly #importer: ChildProcessByStdio<Writable, null, null>;
 	readonly #exited: Promise<[number | null]>;
+	/** Tags of snapshots no longer in the history, to delete once it is written. */
+	readonly #stale: string[];
 	#commits = 0;
 
-	private constructor(dir: string, identity: string) {
+	private constructor(dir: string, identity: string, stale: string[]) {
 		this.#dir      = dir;
 		this.#identity = identity;
+		this.#stale    = stale;
 		// --force, for when a change to the snapshots rewrites history
 		this.#importer = spawn("git", ["-C", dir, "fast-import", "--quiet", "--force", "--done"], { stdio: ["pipe", "inherit", "inherit"] });
 		this.#exited   = once(this.#importer, "close") as Promise<[number | null]>;
@@ -58,8 +61,8 @@ export class HistoryWriter {
 	}
 
 	/**
-	 * Creates the repository if needed and deletes the tags of snapshots that
-	 * the history no longer has.
+	 * Creates the repository if needed. close() deletes the tags of snapshots
+	 * that the history no longer has.
 	 * @param dir where the repository goes
 	 * @param identity author and committer of every commit, as "Name <email>"
 	 * @param tags the tags of every commit that the history will have
@@ -72,11 +75,7 @@ export class HistoryWriter {
 		const keep = new Set(tags);
 		const { stdout } = await exec_file("git", ["-C", dir, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags"]);
 		const stale = stdout.split("\n").filter((tag) => tag !== "" && !keep.has(tag));
-		if (stale.length > 0) {
-			log.info(`${dir}: deleting the tags of ${stale.length} snapshots no longer in the history: ${stale.slice(0, 5).join(", ")}${stale.length > 5 ? ", ..." : ""}`);
-			await exec_file("git", ["-C", dir, "tag", "--delete", ...stale]);
-		}
-		return new HistoryWriter(dir, identity);
+		return new HistoryWriter(dir, identity, stale);
 	}
 
 	/**
@@ -92,6 +91,8 @@ export class HistoryWriter {
 			Buffer.from("deleteall\n"),
 		];
 		for (const [path, content] of commit.files) {
+			// fast-import takes these unquoted, except with a newline or a leading quote
+			A(/^[^\n"][^\n]*$/.test(path), () => `${commit.tag}: path ${JSON.stringify(path)} needs quoting`);
 			chunks.push(Buffer.from(`M 100644 inline ${path}\n`), data_command(content));
 		}
 		chunks.push(Buffer.from(`\nreset refs/tags/${commit.tag}\nfrom :${mark}\n\n`));
@@ -101,11 +102,16 @@ export class HistoryWriter {
 		}
 	}
 
-	/** Waits for git to finish writing, then checks out main. */
+	/** Waits for git to finish writing, deletes stale tags, and checks out main. */
 	async close(): Promise<void> {
 		this.#importer.stdin.end("done\n");
 		const [code] = await this.#exited;
 		A.eq(code, 0, () => `git fast-import into ${this.#dir} failed`);
+		const stale = this.#stale;
+		if (stale.length > 0) {
+			log.info(`${this.#dir}: deleting the tags of ${stale.length} snapshots no longer in the history: ${stale.slice(0, 5).join(", ")}${stale.length > 5 ? ", ..." : ""}`);
+			await exec_file("git", ["-C", this.#dir, "tag", "--delete", ...stale]);
+		}
 		// Rather than reset --hard, which would keep HEAD where someone left it, e.g. on an old version
 		await exec_file("git", ["-C", this.#dir, "checkout", "--quiet", "--force", "main"]);
 	}
