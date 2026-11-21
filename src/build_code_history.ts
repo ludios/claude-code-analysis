@@ -287,6 +287,7 @@ async function main(): Promise<void> {
 		loggers: [
 			{ category: "code-history",      sinks: ["console"], lowestLevel: "info" },
 			{ category: "git-history",       sinks: ["console"], lowestLevel: "info" },
+			{ category: "code-names",        sinks: ["console"], lowestLevel: "info" },
 			{ category: ["logtape", "meta"], sinks: ["console"], lowestLevel: "warning" },
 		],
 	});

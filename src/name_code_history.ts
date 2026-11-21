@@ -19,9 +19,9 @@ import { once } from "node:events";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { Visitor } from "oxc-parser";
 import { A } from "ayy";
-import { append_names, load_names } from "./code_names.ts";
+import { append_names, load_names, normalized_name } from "./code_names.ts";
 import { binding_keys, prepare } from "./code_matching.ts";
-import { analyze, format_code, is_usable_name, parse, rename, resolve_names } from "./deminify.ts";
+import { analyze, format_code, parse, rename, resolve_names } from "./deminify.ts";
 import type { Analysis, SourceType, Unit } from "./deminify.ts";
 import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
 
@@ -211,18 +211,6 @@ function shortened(text: string, start: number, end: number, long: readonly [num
 }
 
 /**
- * @param name a name Claude gave
- * @returns the name, with "_" after a reserved word, e.g. "default_"; or
- * undefined if it isn't an identifier, or is a placeholder
- */
-function usable(name: string | undefined): string | undefined {
-	if (name === undefined || !/^[A-Za-z_$][\w$]*$/.test(name) || /^_\d+$/.test(name)) {
-		return undefined;
-	}
-	return is_usable_name(name) ? name : `${name}_`;
-}
-
-/**
  * @param system the system prompt
  * @param prompt the request
  * @returns the names Claude gave, by placeholder, and what the request cost
@@ -315,7 +303,8 @@ async function name_bundle(path: string, analysis: Analysis, names: Map<string, 
 					budget.usd -= spend.usd;
 					const entries: [string, string][] = [];
 					for (const id of chunk.bindings) {
-						const name = usable(given[`_${id}`]);
+						const answer = given[`_${id}`];
+						const name = answer === undefined ? undefined : normalized_name(answer);
 						if (name !== undefined) {
 							entries.push([keys[id]!, name]);
 							names.set(keys[id]!, name);
@@ -344,6 +333,7 @@ async function main(): Promise<void> {
 		sinks:   { console: getConsoleSink() },
 		loggers: [
 			{ category: "name-code-history", sinks: ["console"], lowestLevel: "info" },
+			{ category: "code-names",        sinks: ["console"], lowestLevel: "info" },
 			{ category: ["logtape", "meta"], sinks: ["console"], lowestLevel: "warning" },
 		],
 	});
