@@ -21,10 +21,10 @@ export interface HistoryCommit {
 	/** Tag to put on the commit. */
 	tag: string;
 	message: string;
-	/** Author and committer time, in seconds since the Unix epoch. */
+	/** Author and committer time, in whole seconds since the Unix epoch. */
 	time: number;
 	/** The commit's whole tree: file contents by path. */
-	files: Map<string, string>;
+	files: ReadonlyMap<string, string>;
 }
 
 /**
@@ -51,6 +51,8 @@ export class HistoryWriter {
 		// --force, for when a change to the snapshots rewrites history
 		this.#importer = spawn("git", ["-C", dir, "fast-import", "--quiet", "--force", "--done"], { stdio: ["pipe", "inherit", "inherit"] });
 		this.#exited   = once(this.#importer, "close") as Promise<[number | null]>;
+		// A failure to start git surfaces in close().
+		this.#exited.catch(() => {});
 		// Should fast-import quit early, writing fails with EPIPE; its exit code tells.
 		this.#importer.stdin.on("error", () => {});
 	}
@@ -59,7 +61,7 @@ export class HistoryWriter {
 	 * Creates the repository if needed and deletes the tags of snapshots that
 	 * the history no longer has.
 	 * @param dir where the repository goes
-	 * @param identity author and committer of every commit
+	 * @param identity author and committer of every commit, as "Name <email>"
 	 * @param tags the tags of every commit that the history will have
 	 * @returns a writer for the history's commits
 	 */
@@ -81,6 +83,7 @@ export class HistoryWriter {
 	 * @param commit the next commit, holding its whole tree
 	 */
 	async commit(commit: HistoryCommit): Promise<void> {
+		A(Number.isInteger(commit.time) && commit.time >= 0, () => `${commit.tag}: commit time ${commit.time} is not whole seconds since the epoch`);
 		const mark = ++this.#commits;
 		const who  = `${this.#identity} ${commit.time} +0000`;
 		const chunks = [
@@ -93,7 +96,8 @@ export class HistoryWriter {
 		}
 		chunks.push(Buffer.from(`\nreset refs/tags/${commit.tag}\nfrom :${mark}\n\n`));
 		if (!this.#importer.stdin.write(Buffer.concat(chunks))) {
-			await Promise.race([once(this.#importer.stdin, "drain"), this.#exited]);
+			// Should fast-import quit instead of draining, close() says so.
+			await Promise.race([once(this.#importer.stdin, "drain").catch(() => {}), this.#exited.catch(() => {})]);
 		}
 	}
 
