@@ -24,6 +24,9 @@
   "dependencies": {
     "@logtape/logtape": "^2.3.2",
     "ayy": "^4.1.0",
+    "eslint-scope": "9.1.2",
+    "oxc-parser": "0.159.0",
+    "oxfmt": "0.79.0",
     "uplot": "^1.6.32"
   },
   "devDependencies": {
