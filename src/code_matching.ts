@@ -8,9 +8,10 @@
 // declared elsewhere. The file's units (top-level statements and
 // declarators) are aligned like the lines of a diff, and units left over are
 // paired by similarity. A local binding continues the binding at the same
-// place in the paired unit. A top-level binding continues the old binding
-// with the most evidence for it: being declared at the same place in paired
-// units, and being referred to at the same places.
+// place in the paired unit, or, failing that, the old local named at the
+// largest number of the same places in it. A top-level binding continues the
+// old binding with the most evidence for it: being declared at the same
+// place in paired units, and being referred to at the same places.
 
 import { createHash } from "node:crypto";
 import { A } from "ayy";
@@ -26,8 +27,10 @@ const INNER = "\uE001";
 const INNER_PLACEHOLDERS = /\uE001\d+/g;
 /** The placeholders' characters, where the code itself has them: in strings. */
 const PLACEHOLDER_CHARACTERS = /[\uE000\uE001]/g;
-/** Tokens of canonical text, for similarity and for aligning references. */
-const TOKEN = /\uE000|\uE001\d+|[\w$]+|"(?:[^"\\]|\\.)*"|\S/g;
+/** Tokens of canonical text, for similarity and for aligning references. A
+ * string token can't hold a placeholder, so that a stray quote (as in a
+ * regex) doesn't make one token of the code up to the next quote. */
+const TOKEN = /\uE000|\uE001\d+|[\w$]+|"(?:[^"\\\uE000\uE001]|\\.)*"|\S/g;
 /** Units that canonicalize to a text shorter than this (e.g. `var x`) are
  * told apart by where they are first used. */
 const SHORT_UNIT = 40;
@@ -36,8 +39,8 @@ const SHORT_UNIT = 40;
 const SNIPPET_LENGTH = 60;
 /** Number of MinHash slots in a unit's similarity signature. */
 const SIGNATURE_SLOTS = 128;
-/** Slots per band, when gaps too big to compare every pair find candidates
- * by equal bands. */
+/** Slots per band. In a gap too big to compare every pair of units, a pair
+ * is a candidate if its two signatures are equal in some band. */
 const BAND = 4;
 A.eq(SIGNATURE_SLOTS % BAND, 0, "signature slots in whole bands");
 /** Evidence that a top-level binding continues an old one: being declared
@@ -48,11 +51,18 @@ const WEIGHT_IDENTICAL = 4;
 const WEIGHT_SHORT     = 1;
 const WEIGHT_SIMILAR   = 2;
 const WEIGHT_REFERENCE = 1;
-/** Fraction of equal signature slots above which two units count as similar. */
+/** Fraction of equal signature slots at or above which two units count as similar. */
 const SIMILAR = 0.5;
-/** Gaps with at most this many candidate pairs are aligned in order by
- * dynamic programming; bigger ones are paired greedily. */
+/** What pairing two similar units is worth beyond their margin over
+ * SIMILAR, so that a pair at the threshold is taken rather than ignored. */
+const PAIR_BONUS = 1e-3;
+/** Gaps of at most this many old units times new units are paired in order
+ * by dynamic programming; bigger ones pair units with the same signature in
+ * order, and then the rest greedily. */
 const MAX_DP_PAIRS = 250_000;
+/** Places at which a local of a changed unit must be named alike for it to
+ * continue an old local by them, so that one coincidence isn't enough. */
+const MIN_LOCAL_VOTES = 2;
 
 /** What became of each unit and binding, for logging. */
 export interface MatchStats {
@@ -351,6 +361,15 @@ function align_lcs(a: readonly string[], b: readonly string[], a_start: number, 
 }
 
 /**
+ * @param text canonical text
+ * @returns its tokens, with local placeholders unnumbered, as their numbers
+ * shift where a local is added or removed
+ */
+function plain_tokens(text: string): string[] {
+	return (text.match(TOKEN) ?? []).map((token) => token.startsWith(INNER) ? INNER : token);
+}
+
+/**
  * @param x a 32-bit value
  * @returns it, mixed: MurmurHash3's finalizer
  */
@@ -376,7 +395,7 @@ const SLOT_SEEDS = Uint32Array.from({ length: SIGNATURE_SLOTS }, (_, s) => mix(s
  */
 function signature(text: string): Uint32Array {
 	const slots = new Uint32Array(SIGNATURE_SLOTS).fill(0xffffffff);
-	const tokens = (text.match(TOKEN) ?? []).map((token) => token.startsWith(INNER) ? INNER : token);
+	const tokens = plain_tokens(text);
 	const seen = new Map<number, number>();
 	let previous = 0;
 	for (const token of tokens) {
@@ -438,14 +457,14 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 			for (let j = n - 1; j >= 0; j--) {
 				const s = similarity(a_signatures[a_items[i]!]!, b_signatures[b_items[j]!]!);
 				sim[(i * n) + j] = s;
-				const take = s >= SIMILAR ? (s - SIMILAR) + score[((i + 1) * (n + 1)) + j + 1]! : -1;
+				const take = s >= SIMILAR ? (s - SIMILAR + PAIR_BONUS) + score[((i + 1) * (n + 1)) + j + 1]! : -1;
 				score[(i * (n + 1)) + j] = Math.max(take, score[((i + 1) * (n + 1)) + j]!, score[(i * (n + 1)) + j + 1]!);
 			}
 		}
 		let [i, j] = [0, 0];
 		while (i < m && j < n) {
 			const s = sim[(i * n) + j]!;
-			if (s >= SIMILAR && score[(i * (n + 1)) + j] === (s - SIMILAR) + score[((i + 1) * (n + 1)) + j + 1]!) {
+			if (s >= SIMILAR && score[(i * (n + 1)) + j] === (s - SIMILAR + PAIR_BONUS) + score[((i + 1) * (n + 1)) + j + 1]!) {
 				b_to_a[b_items[j]!] = a_items[i]!;
 				i++;
 				j++;
@@ -479,7 +498,8 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 		}
 	}
 	// Candidates for the rest share a band.
-	const band_key = (slots: Uint32Array, band: number) => `${band}:${slots.subarray(band, band + BAND).join(":")}`;
+	/** A band's key: its first slot's index and its slots' values */
+	const band_key = (slots: Uint32Array, first: number) => `${first}:${slots.subarray(first, first + BAND).join(":")}`;
 	const bands = new Map<string, number[]>();
 	for (const i of a_items.filter((item) => !paired.has(item))) {
 		const slots = a_signatures[i]!;
@@ -596,7 +616,8 @@ function match_within(a: Analysis, b: Analysis, a_unit: number, b_unit: number, 
 interface ReferencePairs {
 	/** [old binding, new binding], each declared outside its unit */
 	outer: [number, number][];
-	/** [old local number, new local number] of bindings declared in the units */
+	/** [old local number, new local number] of bindings declared in the units;
+	 * none for identical units, whose locals pair by number */
 	inner: [number, number][];
 }
 
@@ -615,9 +636,8 @@ function reference_pairs(a_text: string, a_outer: readonly number[], b_text: str
 	}
 	const a_raw = a_text.match(TOKEN) ?? [];
 	const b_raw = b_text.match(TOKEN) ?? [];
-	const plain = (tokens: readonly string[]) => tokens.map((token) => token.startsWith(INNER) ? INNER : token);
-	const a_tokens = plain(a_raw);
-	const b_tokens = plain(b_raw);
+	const a_tokens = plain_tokens(a_text);
+	const b_tokens = plain_tokens(b_text);
 	const ordinals = (tokens: readonly string[]): Int32Array => {
 		const out = new Int32Array(tokens.length).fill(-1);
 		let k = 0;
@@ -645,11 +665,11 @@ function reference_pairs(a_text: string, a_outer: readonly number[], b_text: str
 }
 
 /**
- * Lets each binding declared in a pair of units that differ, and not matched
- * by its declaration, continue the old binding of the same kind that is
- * named at the most of the same places: e.g. a class's private field whose
- * declaration moved, by the methods that use it. A top-level binding gets
- * that as evidence instead.
+ * Lets each local binding of a pair of units that differ, if its
+ * declaration matched nothing, continue the old local binding of the same
+ * kind that is named at the largest number of the same places, at least
+ * MIN_LOCAL_VOTES: e.g. a class's private field whose declaration moved, by
+ * the methods that use it. Top-level bindings are left to the evidence.
  * @param a analysis of the old version
  * @param b analysis of the new version
  * @param a_list the old unit's bindings, by local number
@@ -657,7 +677,6 @@ function reference_pairs(a_text: string, a_outer: readonly number[], b_text: str
  * @param inner [old local number, new local number] named at the same place
  * @param declared [old binding, new binding] matched by declaration
  * @param b_to_a receives, for each local binding that continues one, the old binding
- * @param add_evidence takes evidence for a top-level binding
  */
 function continue_locals_by_reference(
 	a: Analysis,
@@ -667,13 +686,13 @@ function continue_locals_by_reference(
 	inner: readonly [number, number][],
 	declared: readonly [number, number][],
 	b_to_a: Int32Array,
-	add_evidence: (a_id: number, b_id: number, weight: number) => void,
 ): void {
 	const votes = new Map<string, [number, number, number]>();
 	for (const [a_k, b_k] of inner) {
 		const a_id = a_list[a_k]!;
 		const b_id = b_list[b_k]!;
-		if (a.bindings[a_id]!.kind !== b.bindings[b_id]!.kind) {
+		const [old_binding, new_binding] = [a.bindings[a_id]!, b.bindings[b_id]!];
+		if (old_binding.kind !== new_binding.kind || old_binding.scope === a.top_scope || new_binding.scope === b.top_scope) {
 			continue;
 		}
 		const key = `${a_id}:${b_id}`;
@@ -684,9 +703,7 @@ function continue_locals_by_reference(
 	const a_used = new Set(declared.map(([a_id]) => a_id));
 	const b_used = new Set(declared.map(([, b_id]) => b_id));
 	for (const [count, a_id, b_id] of [...votes.values()].toSorted((x, y) => y[0] - x[0] || x[2] - y[2] || x[1] - y[1])) {
-		if (b.bindings[b_id]!.scope === b.top_scope) {
-			add_evidence(a_id, b_id, count * WEIGHT_REFERENCE);
-		} else if (!a_used.has(a_id) && !b_used.has(b_id)) {
+		if (count >= MIN_LOCAL_VOTES && !a_used.has(a_id) && !b_used.has(b_id)) {
 			b_to_a[b_id] = a_id;
 			a_used.add(a_id);
 			b_used.add(b_id);
@@ -827,7 +844,7 @@ export function match_bindings(a_prepared: Prepared, b_prepared: Prepared): { b_
 			add_evidence(a_id, b_id, WEIGHT_REFERENCE);
 		}
 		if (!same) {
-			continue_locals_by_reference(a, b, a_units.bindings[i]!, b_units.bindings[j]!, references.inner, declared, b_to_a, add_evidence);
+			continue_locals_by_reference(a, b, a_units.bindings[i]!, b_units.bindings[j]!, references.inner, declared, b_to_a);
 		}
 	});
 
