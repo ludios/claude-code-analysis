@@ -36,6 +36,10 @@ const SHORT_UNIT = 40;
 const SNIPPET_LENGTH = 60;
 /** Number of MinHash slots in a unit's similarity signature. */
 const SIGNATURE_SLOTS = 128;
+/** Slots per band, when gaps too big to compare every pair find candidates
+ * by equal bands. */
+const BAND = 4;
+A.eq(SIGNATURE_SLOTS % BAND, 0, "signature slots in whole bands");
 /** Evidence that a top-level binding continues an old one: being declared
  * at the same place in identical units, the same in identical units as
  * short as `var x`, the same in paired units that differ, and each
@@ -362,13 +366,16 @@ const SLOT_SEEDS = Uint32Array.from({ length: SIGNATURE_SLOTS }, (_, s) => mix(s
 /**
  * @param text a unit's canonical text
  * @returns its MinHash signature over the multiset of pairs of adjacent
- * tokens, each occurrence of a pair a distinct element: two units' equal
- * slots estimate their weighted Jaccard similarity, which, unlike that of
- * the sets of pairs, stays high for a big unit that changed in a few places
+ * tokens (the first token paired with a start), each occurrence of a pair
+ * its own element: two units' equal slots estimate their weighted Jaccard
+ * similarity. Where the set of pairs is mostly rare pairs, such as strings
+ * and property names that change, a pair's frequency keeps the similarity
+ * of a big unit to its previous version high. Local placeholders lose their
+ * numbers, which a local declared near the start of the unit would shift.
  */
 function signature(text: string): Uint32Array {
 	const slots = new Uint32Array(SIGNATURE_SLOTS).fill(0xffffffff);
-	const tokens = text.match(TOKEN) ?? [];
+	const tokens = (text.match(TOKEN) ?? []).map((token) => token.startsWith(INNER) ? INNER : token);
 	const seen = new Map<number, number>();
 	let previous = 0;
 	for (const token of tokens) {
@@ -421,21 +428,23 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 		return;
 	}
 	if (m * n <= MAX_DP_PAIRS) {
-		// score[(i * (n + 1)) + j]: best total similarity of a_items[i ..] with b_items[j ..]
+		// score[(i * (n + 1)) + j]: of a_items[i ..] paired with b_items[j ..] in
+		// order, the most total margin by which the pairs' similarity reaches
+		// SIMILAR; by margin, so that two weak pairs don't outweigh a strong one
 		const score = new Float64Array((m + 1) * (n + 1));
 		const sim   = new Float64Array(m * n);
 		for (let i = m - 1; i >= 0; i--) {
 			for (let j = n - 1; j >= 0; j--) {
 				const s = similarity(a_signatures[a_items[i]!]!, b_signatures[b_items[j]!]!);
 				sim[(i * n) + j] = s;
-				const take = s >= SIMILAR ? s + score[((i + 1) * (n + 1)) + j + 1]! : -1;
+				const take = s >= SIMILAR ? (s - SIMILAR) + score[((i + 1) * (n + 1)) + j + 1]! : -1;
 				score[(i * (n + 1)) + j] = Math.max(take, score[((i + 1) * (n + 1)) + j]!, score[(i * (n + 1)) + j + 1]!);
 			}
 		}
 		let [i, j] = [0, 0];
 		while (i < m && j < n) {
 			const s = sim[(i * n) + j]!;
-			if (s >= SIMILAR && score[(i * (n + 1)) + j] === s + score[((i + 1) * (n + 1)) + j + 1]!) {
+			if (s >= SIMILAR && score[(i * (n + 1)) + j] === (s - SIMILAR) + score[((i + 1) * (n + 1)) + j + 1]!) {
 				b_to_a[b_items[j]!] = a_items[i]!;
 				i++;
 				j++;
@@ -447,12 +456,34 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 		}
 		return;
 	}
-	// Too big to compare every pair: candidates share a band of 4 slots.
-	const bands = new Map<string, number[]>();
+	// Too big to compare every pair. Units with the same signature pair in
+	// order first, as otherwise each of many alike short units would be a
+	// candidate for every other.
+	const same = new Map<string, { items: number[], next: number }>();
 	for (const i of a_items) {
+		const key = a_signatures[i]!.join(",");
+		const entry = same.get(key) ?? { items: [], next: 0 };
+		entry.items.push(i);
+		same.set(key, entry);
+	}
+	const paired = new Set<number>();
+	const b_rest: number[] = [];
+	for (const j of b_items) {
+		const entry = same.get(b_signatures[j]!.join(","));
+		if (entry !== undefined && entry.next < entry.items.length) {
+			b_to_a[j] = entry.items[entry.next++]!;
+			paired.add(b_to_a[j]);
+		} else {
+			b_rest.push(j);
+		}
+	}
+	// Candidates for the rest share a band.
+	const band_key = (slots: Uint32Array, band: number) => `${band}:${slots.subarray(band, band + BAND).join(":")}`;
+	const bands = new Map<string, number[]>();
+	for (const i of a_items.filter((item) => !paired.has(item))) {
 		const slots = a_signatures[i]!;
-		for (let band = 0; band < SIGNATURE_SLOTS; band += 4) {
-			const key = `${band}:${slots[band]}:${slots[band + 1]}:${slots[band + 2]}:${slots[band + 3]}`;
+		for (let band = 0; band < SIGNATURE_SLOTS; band += BAND) {
+			const key = band_key(slots, band);
 			const list = bands.get(key);
 			if (list === undefined) {
 				bands.set(key, [i]);
@@ -462,11 +493,11 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 		}
 	}
 	const candidates: [number, number, number][] = [];
-	for (const j of b_items) {
+	for (const j of b_rest) {
 		const slots = b_signatures[j]!;
 		const seen  = new Set<number>();
-		for (let band = 0; band < SIGNATURE_SLOTS; band += 4) {
-			for (const i of bands.get(`${band}:${slots[band]}:${slots[band + 1]}:${slots[band + 2]}:${slots[band + 3]}`) ?? []) {
+		for (let band = 0; band < SIGNATURE_SLOTS; band += BAND) {
+			for (const i of bands.get(band_key(slots, band)) ?? []) {
 				if (!seen.has(i)) {
 					seen.add(i);
 					const s = similarity(a_signatures[i]!, slots);
@@ -478,10 +509,9 @@ function pair_similar(a_items: readonly number[], b_items: readonly number[], a_
 		}
 	}
 	candidates.sort((x, y) => y[0] - x[0] || x[1] - y[1] || x[2] - y[2]);
-	const used = new Set<number>();
 	for (const [, i, j] of candidates) {
-		if (!used.has(i) && b_to_a[j] === -1) {
-			used.add(i);
+		if (!paired.has(i) && b_to_a[j] === -1) {
+			paired.add(i);
 			b_to_a[j] = i;
 		}
 	}
