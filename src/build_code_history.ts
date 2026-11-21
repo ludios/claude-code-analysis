@@ -37,10 +37,14 @@ import type { Version } from "./extension_versions.ts";
 import { HistoryWriter } from "./git_history.ts";
 
 const OUTPUT_DIR = "code-history";
+/** Where a build of only some versions goes, so that it leaves the full history be. */
+const TRIAL_OUTPUT_DIR = "code-history-trial";
 /** Author and committer of every commit. */
 const IDENTITY = "code-history <code-history@localhost>";
-/** Peak memory of a worker deminifying the biggest bundle, plus headroom. */
+/** Peak memory of a worker deminifying the biggest bundle (2.4 GB), plus headroom. */
 const WORKER_BYTES = 3 * 2 ** 30;
+/** A worker's heap limit, in MiB, a little above what it needs. */
+const WORKER_HEAP_MB = 4096;
 /** Versions in flight at once, beyond the one being worked on. */
 const LOOKAHEAD = 8;
 /** Placeholder names, by kind: a top-level binding's gets its identity's number. */
@@ -77,20 +81,45 @@ interface Identities {
 	names: string[];
 }
 
-/** Runs tasks on a fixed number of worker threads. */
+/** A task waiting for, or getting, a worker. */
+interface Pending {
+	task: Task;
+	resolve: (result: TaskResult) => void;
+	reject: (error: Error) => void;
+}
+
+/** Runs tasks on a fixed number of worker threads. A worker that dies fails
+ * its task, and every task after it. */
 class WorkerPool {
-	readonly #idle: Worker[] = [];
-	readonly #queue: { task: Task, resolve: (result: TaskResult) => void, reject: (error: Error) => void }[] = [];
 	readonly #workers: Worker[] = [];
+	readonly #idle: Worker[] = [];
+	readonly #queue: Pending[] = [];
+	readonly #active = new Map<Worker, Pending>();
+	#failure: Error | undefined;
+	#closing = false;
 
 	/**
 	 * @param size how many workers to start
 	 */
 	constructor(size: number) {
 		for (let i = 0; i < size; i++) {
+			// The heap limit holds unless the process has --max-old-space-size, which is for every thread.
 			const worker = new Worker(new URL("./code_history_worker.ts", import.meta.url), {
-				resourceLimits: { maxOldGenerationSizeMb: WORKER_BYTES / 2 ** 20 },
+				resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
 			});
+			worker.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
+				const pending = this.#active.get(worker)!;
+				this.#active.delete(worker);
+				this.#idle.push(worker);
+				if (message.ok) {
+					pending.resolve(message.result);
+				} else {
+					pending.reject(new Error(message.error));
+				}
+				this.#dispatch();
+			});
+			worker.on("error", (error: Error) => this.#fail(worker, error));
+			worker.on("exit", (code: number) => this.#fail(worker, new Error(`a worker exited with ${code}`)));
 			this.#workers.push(worker);
 			this.#idle.push(worker);
 		}
@@ -108,23 +137,36 @@ class WorkerPool {
 	}
 
 	#dispatch(): void {
+		if (this.#failure !== undefined) {
+			for (const pending of this.#queue.splice(0)) {
+				pending.reject(this.#failure);
+			}
+			return;
+		}
 		while (this.#idle.length > 0 && this.#queue.length > 0) {
-			const worker = this.#idle.pop()!;
-			const { task, resolve, reject } = this.#queue.shift()!;
-			worker.once("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
-				this.#idle.push(worker);
-				if (message.ok) {
-					resolve(message.result);
-				} else {
-					reject(new Error(message.error));
-				}
-				this.#dispatch();
-			});
-			worker.postMessage(task);
+			const worker  = this.#idle.pop()!;
+			const pending = this.#queue.shift()!;
+			this.#active.set(worker, pending);
+			worker.postMessage(pending.task);
 		}
 	}
 
+	/**
+	 * @param worker a worker that died
+	 * @param error why
+	 */
+	#fail(worker: Worker, error: Error): void {
+		if (this.#closing) {
+			return;
+		}
+		this.#failure ??= error;
+		this.#active.get(worker)?.reject(error);
+		this.#active.delete(worker);
+		this.#dispatch();
+	}
+
 	async close(): Promise<void> {
+		this.#closing = true;
 		await Promise.all(this.#workers.map((worker) => worker.terminate()));
 	}
 }
@@ -231,9 +273,10 @@ function name_identities(table: Identities): void {
  * @param versions every version, oldest first
  * @param tables for each bundle path, its identities
  * @param pool workers
+ * @param output_dir where the history goes
  */
-async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, pool: WorkerPool): Promise<void> {
-	const writer = await HistoryWriter.open(OUTPUT_DIR, IDENTITY, versions.map((version) => version.version));
+async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, pool: WorkerPool, output_dir: string): Promise<void> {
+	const writer = await HistoryWriter.open(output_dir, IDENTITY, versions.map((version) => version.version));
 	const next = prefetching(versions, async (version) => {
 		const files = await read_files(version);
 		const analyses = new Map<string, Analysis>();
@@ -273,8 +316,10 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 		tree.catch(() => {});
 		committed = committed.then(async () => {
 			await writer.commit({ tag: version.version, message: `${version.version}\n\nFrom ${version.vsix_file}\n`, time: version.time, files: await tree });
-			log.info(`${version.version}: committed`);
+			log.info(`${version.version}: sent to git`);
 		});
+		// A failure surfaces where the loop or the end awaits it.
+		committed.catch(() => {});
 		in_flight.push(committed);
 	}
 	await committed;
@@ -294,13 +339,15 @@ async function main(): Promise<void> {
 	const only = process.argv[2];
 	let versions = await load_versions();
 	if (only !== undefined) {
-		// e.g. "2.1.300-": the versions from 2.1.300 on, for trying changes quickly
+		// e.g. "2.1.300-": the versions from 2.1.300 on, into TRIAL_OUTPUT_DIR, for trying changes quickly
 		const from = versions.findIndex((version) => version.version === only.replace(/-$/, ""));
 		A.neq(from, -1, () => `no version ${only}`);
 		versions = only.endsWith("-") ? versions.slice(from) : versions.slice(from, from + 1);
 	}
-	const workers = Math.max(1, Math.min(availableParallelism() - 1, Math.floor((totalmem() * 0.6) / WORKER_BYTES)));
-	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers`);
+	const memory  = Math.min(totalmem(), process.constrainedMemory() || Infinity);
+	const workers = Math.max(1, Math.min(availableParallelism() - 1, Math.floor((memory * 0.6) / WORKER_BYTES)));
+	const output_dir = only === undefined ? OUTPUT_DIR : TRIAL_OUTPUT_DIR;
+	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers, into ${output_dir}`);
 	const pool = new WorkerPool(workers);
 	try {
 		const tables = await assign_identities(versions, await load_names(), pool);
@@ -309,7 +356,7 @@ async function main(): Promise<void> {
 			const named = table.kinds.filter((_, identity) => table.export_names[identity] !== undefined || table.given_names[identity] !== undefined).length;
 			log.info(`${path}: ${table.kinds.length} identities, ${named} of them named`);
 		}
-		await commit_versions(versions, tables, pool);
+		await commit_versions(versions, tables, pool, output_dir);
 	} finally {
 		await pool.close();
 	}
