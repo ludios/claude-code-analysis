@@ -14,14 +14,11 @@
 // the repositories, so that they come out the same wherever git runs. Their
 // commit IDs stay the same as long as the captures and this script do.
 
-import { execFile, spawn } from "node:child_process";
-import { once } from "node:events";
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { A } from "ayy";
+import { HistoryWriter } from "./git_history.ts";
 
 const INPUT_JSONL = "data/initial_context.jsonl";
 const CAPTURE_DIR = "captured_requests";
@@ -43,7 +40,6 @@ const OMITTED_KEYS = new Set(["system", "messages", "metadata"]);
 const IDENTITY = "prompt-history <prompt-history@localhost>";
 
 const log = getLogger(["prompt-history"]);
-const exec_file = promisify(execFile);
 
 /** One row of data/initial_context.jsonl, as far as this script reads it. */
 interface ContextRow {
@@ -161,63 +157,17 @@ async function read_snapshot(row: ContextRow): Promise<Snapshot> {
 }
 
 /**
- * @param data the payload of a fast-import data command
- * @returns the command, with the payload's exact byte count
- */
-function data_command(data: string): Buffer {
-	const bytes = Buffer.from(data);
-	return Buffer.concat([Buffer.from(`data ${bytes.length}\n`), bytes, Buffer.from("\n")]);
-}
-
-/**
- * @param snapshots oldest first
- * @returns a git fast-import stream that commits each snapshot as the whole
- * tree of refs/heads/main and tags the commit with its version
- */
-function fast_import_stream(snapshots: Snapshot[]): Buffer {
-	const chunks: Buffer[] = [];
-	snapshots.forEach((snapshot, i) => {
-		const mark = i + 1;
-		const who  = `${IDENTITY} ${snapshot.time} +0000`;
-		chunks.push(Buffer.from(`commit refs/heads/main\nmark :${mark}\nauthor ${who}\ncommitter ${who}\n`));
-		chunks.push(data_command(`${snapshot.version} ${snapshot.model}\n`));
-		chunks.push(Buffer.from("deleteall\n"));
-		for (const [path, content] of snapshot.files) {
-			chunks.push(Buffer.from(`M 100644 inline ${path}\n`), data_command(content));
-		}
-		chunks.push(Buffer.from(`\nreset refs/tags/${snapshot.version}\nfrom :${mark}\n\n`));
-	});
-	chunks.push(Buffer.from("done\n"));
-	return Buffer.concat(chunks);
-}
-
-/**
  * Make main and the tags of a model's history repository, creating it if
  * needed, hold exactly these snapshots, and check out main.
  * @param dir where the repository goes
  * @param snapshots oldest first
  */
 async function build_repo(dir: string, snapshots: Snapshot[]): Promise<void> {
-	A(!existsSync(dir) || existsSync(join(dir, ".git")), () => `${dir} is not a git repository; not importing into it`);
-	// Unlike --initial-branch, this doesn't warn when the repository exists already.
-	await exec_file("git", ["-c", "init.defaultBranch=main", "init", "--quiet", dir]);
-	const versions = new Set(snapshots.map((snapshot) => snapshot.version));
-	const { stdout } = await exec_file("git", ["-C", dir, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags"]);
-	const stale = stdout.split("\n").filter((tag) => tag !== "" && !versions.has(tag));
-	if (stale.length > 0) {
-		log.info(`${dir}: deleting tags of versions no longer measured: ${stale.join(", ")}`);
-		await exec_file("git", ["-C", dir, "tag", "--delete", ...stale]);
+	const writer = await HistoryWriter.open(dir, IDENTITY, snapshots.map((snapshot) => snapshot.version));
+	for (const snapshot of snapshots) {
+		await writer.commit({ tag: snapshot.version, message: `${snapshot.version} ${snapshot.model}\n`, time: snapshot.time, files: snapshot.files });
 	}
-
-	// --force, for when a change to the captures or to this script rewrites history
-	const importer = spawn("git", ["-C", dir, "fast-import", "--quiet", "--force", "--done"], { stdio: ["pipe", "inherit", "inherit"] });
-	// Should fast-import quit early, writing fails with EPIPE; its exit code tells.
-	importer.stdin.on("error", () => {});
-	importer.stdin.end(fast_import_stream(snapshots));
-	const [code] = await once(importer, "close") as [number | null];
-	A.eq(code, 0, () => `git fast-import into ${dir} failed`);
-	// Rather than reset --hard, which would keep HEAD where someone left it, e.g. on an old version
-	await exec_file("git", ["-C", dir, "checkout", "--quiet", "--force", "main"]);
+	await writer.close();
 }
 
 async function main(): Promise<void> {
@@ -225,6 +175,7 @@ async function main(): Promise<void> {
 		sinks:   { console: getConsoleSink() },
 		loggers: [
 			{ category: "prompt-history",    sinks: ["console"], lowestLevel: "info" },
+			{ category: "git-history",       sinks: ["console"], lowestLevel: "info" },
 			{ category: ["logtape", "meta"], sinks: ["console"], lowestLevel: "warning" },
 		],
 	});
