@@ -592,20 +592,32 @@ function match_within(a: Analysis, b: Analysis, a_unit: number, b_unit: number, 
 	return pairs;
 }
 
+/** Bindings named at the same place in a pair of units. */
+interface ReferencePairs {
+	/** [old binding, new binding], each declared outside its unit */
+	outer: [number, number][];
+	/** [old local number, new local number] of bindings declared in the units */
+	inner: [number, number][];
+}
+
 /**
  * @param a_text an old unit's canonical text
  * @param a_outer the binding named by each of its OUTER placeholders
  * @param b_text the paired new unit's canonical text
  * @param b_outer the binding named by each of its OUTER placeholders
- * @returns pairs of [old binding, new binding] named at the same place in
- * the two units' aligned tokens
+ * @returns the bindings named at the same place in the two units' aligned
+ * tokens; for units that differ, the tokens are aligned with locals
+ * unnumbered, as their numbers shift where a local is added or removed
  */
-function reference_pairs(a_text: string, a_outer: readonly number[], b_text: string, b_outer: readonly number[]): [number, number][] {
+function reference_pairs(a_text: string, a_outer: readonly number[], b_text: string, b_outer: readonly number[]): ReferencePairs {
 	if (a_text === b_text) {
-		return a_outer.map((id, k) => [id, b_outer[k]!]);
+		return { outer: a_outer.map((id, k) => [id, b_outer[k]!]), inner: [] };
 	}
-	const a_tokens = a_text.match(TOKEN) ?? [];
-	const b_tokens = b_text.match(TOKEN) ?? [];
+	const a_raw = a_text.match(TOKEN) ?? [];
+	const b_raw = b_text.match(TOKEN) ?? [];
+	const plain = (tokens: readonly string[]) => tokens.map((token) => token.startsWith(INNER) ? INNER : token);
+	const a_tokens = plain(a_raw);
+	const b_tokens = plain(b_raw);
 	const ordinals = (tokens: readonly string[]): Int32Array => {
 		const out = new Int32Array(tokens.length).fill(-1);
 		let k = 0;
@@ -618,13 +630,68 @@ function reference_pairs(a_text: string, a_outer: readonly number[], b_text: str
 	};
 	const a_ordinals = ordinals(a_tokens);
 	const b_ordinals = ordinals(b_tokens);
-	const pairs: [number, number][] = [];
+	const pairs: ReferencePairs = { outer: [], inner: [] };
 	align_keys(a_tokens, b_tokens).forEach((i, j) => {
-		if (i !== -1 && b_ordinals[j] !== -1) {
-			pairs.push([a_outer[a_ordinals[i]!]!, b_outer[b_ordinals[j]!]!]);
+		if (i === -1) {
+			return;
+		}
+		if (b_ordinals[j] !== -1) {
+			pairs.outer.push([a_outer[a_ordinals[i]!]!, b_outer[b_ordinals[j]!]!]);
+		} else if (b_tokens[j] === INNER) {
+			pairs.inner.push([Number(a_raw[i]!.slice(INNER.length)), Number(b_raw[j]!.slice(INNER.length))]);
 		}
 	});
 	return pairs;
+}
+
+/**
+ * Lets each binding declared in a pair of units that differ, and not matched
+ * by its declaration, continue the old binding of the same kind that is
+ * named at the most of the same places: e.g. a class's private field whose
+ * declaration moved, by the methods that use it. A top-level binding gets
+ * that as evidence instead.
+ * @param a analysis of the old version
+ * @param b analysis of the new version
+ * @param a_list the old unit's bindings, by local number
+ * @param b_list the new unit's bindings, by local number
+ * @param inner [old local number, new local number] named at the same place
+ * @param declared [old binding, new binding] matched by declaration
+ * @param b_to_a receives, for each local binding that continues one, the old binding
+ * @param add_evidence takes evidence for a top-level binding
+ */
+function continue_locals_by_reference(
+	a: Analysis,
+	b: Analysis,
+	a_list: readonly number[],
+	b_list: readonly number[],
+	inner: readonly [number, number][],
+	declared: readonly [number, number][],
+	b_to_a: Int32Array,
+	add_evidence: (a_id: number, b_id: number, weight: number) => void,
+): void {
+	const votes = new Map<string, [number, number, number]>();
+	for (const [a_k, b_k] of inner) {
+		const a_id = a_list[a_k]!;
+		const b_id = b_list[b_k]!;
+		if (a.bindings[a_id]!.kind !== b.bindings[b_id]!.kind) {
+			continue;
+		}
+		const key = `${a_id}:${b_id}`;
+		const vote = votes.get(key) ?? [0, a_id, b_id];
+		vote[0]++;
+		votes.set(key, vote);
+	}
+	const a_used = new Set(declared.map(([a_id]) => a_id));
+	const b_used = new Set(declared.map(([, b_id]) => b_id));
+	for (const [count, a_id, b_id] of [...votes.values()].toSorted((x, y) => y[0] - x[0] || x[2] - y[2] || x[1] - y[1])) {
+		if (b.bindings[b_id]!.scope === b.top_scope) {
+			add_evidence(a_id, b_id, count * WEIGHT_REFERENCE);
+		} else if (!a_used.has(a_id) && !b_used.has(b_id)) {
+			b_to_a[b_id] = a_id;
+			a_used.add(a_id);
+			b_used.add(b_id);
+		}
+	}
 }
 
 /**
@@ -755,8 +822,12 @@ export function match_bindings(a_prepared: Prepared, b_prepared: Prepared): { b_
 				b_to_a[b_id] = a_id;
 			}
 		}
-		for (const [a_id, b_id] of reference_pairs(a_units.texts[i]!, a_units.outer[i]!, b_units.texts[j]!, b_units.outer[j]!)) {
+		const references = reference_pairs(a_units.texts[i]!, a_units.outer[i]!, b_units.texts[j]!, b_units.outer[j]!);
+		for (const [a_id, b_id] of references.outer) {
 			add_evidence(a_id, b_id, WEIGHT_REFERENCE);
+		}
+		if (!same) {
+			continue_locals_by_reference(a, b, a_units.bindings[i]!, b_units.bindings[j]!, references.inner, declared, b_to_a, add_evidence);
 		}
 	});
 
