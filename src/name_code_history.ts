@@ -13,8 +13,10 @@
 // e.g. BUNDLE webview/index.js names only that bundle. BUDGET_USD 0 only says
 // what would be asked, without asking. Spending can exceed
 // BUDGET_USD by about RESERVE_USD for each request in flight when it runs
-// out. Naming the newest version names every binding that still exists; an
-// older version adds names only for code that the newer ones don't have.
+// out. Naming the newest version names every binding that still exists.
+// Name only new releases after that: naming an older version can rename,
+// in every version, a binding that has a name already (see
+// build_code_history.ts).
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
