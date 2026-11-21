@@ -466,7 +466,7 @@ async function run_session(binary_path: string, label: string, mode: Mode, cold:
 	await mkdir(home);
 	await mkdir(cwd);
 	await write_project(cwd);
-	await writeFile(join(home, ".claude.json"), JSON.stringify(seed_config(cwd)));
+	await writeFile(join(home, ".claude.json"), JSON.stringify(seed_config(cwd, true)));
 
 	const model   = new ScriptedModel(cwd, (message) => log.warn(`${label}: tool error ${message}`));
 	// Rejected when the model cannot answer a request, which fails the session.

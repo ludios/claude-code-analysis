@@ -19,7 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { A } from "ayy";
-import { API_KEY, enter_sandbox, ok_reply, seed_config, start_mock_api, TuiSession } from "./claude_harness.ts";
+import { API_KEY, enter_sandbox, for_each_pooled, ok_reply, seed_config, start_mock_api, TuiSession } from "./claude_harness.ts";
 import type { VsixRow } from "./claude_harness.ts";
 
 const INPUT_JSONL  = "data/vsix_sizes.jsonl";
@@ -76,7 +76,6 @@ interface ContentBlock {
 /** A Messages API request body, as far as this script reads it. */
 interface MessagesBody {
 	model: string;
-	stream?: boolean;
 	system?: string | ContentBlock[];
 	tools?: { name: string, defer_loading?: boolean }[];
 	messages: { role: string, content: string | ContentBlock[] }[];
@@ -322,34 +321,14 @@ async function main(): Promise<void> {
 	const { stdout: interpreter } = await exec_file("patchelf", ["--print-interpreter", process.execPath]);
 	// After a failure, the other workers finish their current version instead
 	// of being cut off, so that their sessions exit and scratch dirs go away.
-	let next_index = 0;
-	let done       = 0;
-	let failed     = false;
-	const worker = async () => {
-		while (!failed) {
-			const index = next_index++;
-			if (index >= pending.length) {
-				return;
-			}
-			const { row, series } = pending[index]!;
-			try {
-				await capture_version(row, series, interpreter.trim());
-			} catch (error) {
-				failed = true;
-				throw error;
-			}
-			done++;
-			if (done % 10 === 0) {
-				log.info(`[${done}/${pending.length}] versions captured`);
-			}
+	let done = 0;
+	await for_each_pooled(pending, WORKERS, async ({ row, series }) => {
+		await capture_version(row, series, interpreter.trim());
+		done++;
+		if (done % 10 === 0) {
+			log.info(`[${done}/${pending.length}] versions captured`);
 		}
-	};
-	const outcomes = await Promise.allSettled(Array.from({ length: WORKERS }, worker));
-	for (const outcome of outcomes) {
-		if (outcome.status === "rejected") {
-			throw outcome.reason;
-		}
-	}
+	});
 
 	const results: ContextRow[] = [];
 	for (const row of rows) {

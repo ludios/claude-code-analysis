@@ -46,16 +46,17 @@ export async function enter_sandbox(script: string): Promise<void> {
 /**
  * Global config that skips the first-run dialogs: onboarding, approving the
  * API key from the environment, trusting the working directory, and
- * accepting bypass-permissions mode.
+ * optionally the warning about bypass-permissions mode.
  * @param cwd the session's working directory
+ * @param accept_bypass whether to skip that warning
  */
-export function seed_config(cwd: string): object {
+export function seed_config(cwd: string, accept_bypass = false): object {
 	return {
-		hasCompletedOnboarding:        true,
-		theme:                         "dark",
-		customApiKeyResponses:         { approved: [API_KEY.slice(-20)], rejected: [] },
-		projects:                      { [cwd]: { hasTrustDialogAccepted: true } },
-		bypassPermissionsModeAccepted: true,
+		hasCompletedOnboarding: true,
+		theme:                  "dark",
+		customApiKeyResponses:  { approved: [API_KEY.slice(-20)], rejected: [] },
+		projects:               { [cwd]: { hasTrustDialogAccepted: true } },
+		...accept_bypass ? { bypassPermissionsModeAccepted: true } : {},
 	};
 }
 
@@ -85,14 +86,17 @@ export function ok_reply(model: string): StreamEvent[] {
 }
 
 /**
- * @param events a streamed assistant message
+ * @param events a streamed assistant message: message_start, then text and
+ *   tool_use blocks with their deltas, then message_delta
  * @returns the same message as one non-streamed response
  */
 function message_of(events: StreamEvent[]): Record<string, unknown> {
-	const start = events[0]!;
-	A.eq(start.type, "message_start", "events do not start with message_start");
+	const start = events[0];
+	A.eq(start?.type, "message_start", "events do not start with message_start");
+	const message = start!["message"] as { usage: object };
 	const blocks: Record<string, unknown>[] = [];
 	const json: string[] = [];
+	const usage = { ...message.usage };
 	let stop_reason: unknown = null;
 	for (const event of events) {
 		const index = event["index"] as number;
@@ -110,9 +114,15 @@ function message_of(events: StreamEvent[]): Record<string, unknown> {
 			blocks[index]!["input"] = JSON.parse(json[index]!);
 		} else if (event.type === "message_delta") {
 			stop_reason = (event["delta"] as { stop_reason: unknown }).stop_reason;
+			Object.assign(usage, event["usage"]);
 		}
 	}
-	return { ...start["message"] as object, content: blocks, stop_reason };
+	return { ...message, content: blocks, stop_reason, usage };
+}
+
+/** @returns a stream event as server-sent event text */
+function sse(event: StreamEvent): string {
+	return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
 
 /**
@@ -120,12 +130,14 @@ function message_of(events: StreamEvent[]): Record<string, unknown> {
  * Messages requests get the reply that `answer` gives, streamed when the
  * request asks for it; token counting answers 1, and other endpoints 404.
  * @param answer called with the raw and parsed body of each Messages
- *   request, which it may assume is well-formed; returns the reply as
- *   stream events
- * @param log where to report unreadable requests
+ *   request; returns the reply as stream events, or throws to fail the
+ *   request with status 400
+ * @param log where to report requests that fail or go unanswered
+ * @param pace_ms if given, the pause after each streamed content delta;
+ *   by default a reply is sent all at once
  * @returns the listening server and the base URL to give the binary
  */
-export async function start_mock_api(answer: (raw: string, body: unknown) => StreamEvent[], log: Logger): Promise<{ server: Server, base_url: string }> {
+export async function start_mock_api(answer: (raw: string, body: unknown) => StreamEvent[], log: Logger, pace_ms?: number): Promise<{ server: Server, base_url: string }> {
 	const server = createServer((req, res) => {
 		let raw = "";
 		req.setEncoding("utf8");
@@ -147,28 +159,72 @@ export async function start_mock_api(answer: (raw: string, body: unknown) => Str
 			}
 			let body: { stream?: boolean };
 			let events: StreamEvent[];
+			let message: Record<string, unknown> | undefined;
 			try {
-				body   = JSON.parse(raw) as typeof body;
-				events = answer(raw, body);
+				body    = JSON.parse(raw) as typeof body;
+				events  = answer(raw, body);
+				message = body.stream === true ? undefined : message_of(events);
 			} catch (error) {
 				log.warn(`mock API: unanswerable Messages request: ${String(error)}`);
 				res.writeHead(400);
 				res.end();
 				return;
 			}
-			if (body.stream === true) {
-				res.writeHead(200, { "content-type": "text/event-stream" });
-				res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
+			if (message !== undefined) {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify(message));
 				return;
 			}
-			res.writeHead(200, { "content-type": "application/json" });
-			res.end(JSON.stringify(message_of(events)));
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			if (pace_ms === undefined) {
+				res.end(events.map(sse).join(""));
+				return;
+			}
+			void (async () => {
+				for (const event of events) {
+					res.write(sse(event));
+					if (event.type === "content_block_delta") {
+						await sleep(pace_ms);
+					}
+				}
+				res.end();
+			})();
 		});
 	});
 	server.listen(0, "127.0.0.1");
 	await once(server, "listening");
 	const { port } = server.address() as AddressInfo;
 	return { server, base_url: `http://127.0.0.1:${port}` };
+}
+
+/**
+ * Run a task for each item, a given number at a time. After a failure, the
+ * other workers finish their current item but start no more, and the first
+ * failure is thrown.
+ * @param items the inputs, taken in order
+ * @param workers how many tasks to run at a time
+ * @param task what to do with each item
+ */
+export async function for_each_pooled<T>(items: T[], workers: number, task: (item: T) => Promise<void>): Promise<void> {
+	let next   = 0;
+	let failed = false;
+	const worker = async () => {
+		while (!failed && next < items.length) {
+			const item = items[next++]!;
+			try {
+				await task(item);
+			} catch (error) {
+				failed = true;
+				throw error;
+			}
+		}
+	};
+	const outcomes = await Promise.allSettled(Array.from({ length: workers }, worker));
+	for (const outcome of outcomes) {
+		if (outcome.status === "rejected") {
+			throw outcome.reason;
+		}
+	}
 }
 
 /**
@@ -198,12 +254,12 @@ export class TuiSession {
 		const script  = size === undefined ? command : `stty cols ${size.cols} rows ${size.rows}; exec ${command}`;
 		this.#log   = log;
 		this.#child = spawn("script", ["-qfec", script, "/dev/null"], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
-		const on_output = (chunk: Buffer) => {
-			this.#output         = (this.#output + chunk.toString("utf8")).slice(-65_536);
+		const on_output = (chunk: string) => {
+			this.#output         = (this.#output + chunk).slice(-65_536);
 			this.#last_output_ms = performance.now();
 		};
-		this.#child.stdout!.on("data", on_output);
-		this.#child.stderr!.on("data", on_output);
+		this.#child.stdout!.setEncoding("utf8").on("data", on_output);
+		this.#child.stderr!.setEncoding("utf8").on("data", on_output);
 		// Keys typed while the session is exiting may hit a closed pipe.
 		this.#child.stdin!.on("error", () => {});
 		this.#exited = once(this.#child, "exit");
@@ -265,18 +321,17 @@ export class TuiSession {
 	}
 
 	/**
-	 * Quit with Ctrl-C (a second one confirms) and wait for the exit, so that
-	 * the program is not still writing into its home afterwards. Failing
-	 * that, SIGTERM: the program runs in a session of its own under
-	 * script(1), out of reach of signals to script, but script passes
-	 * SIGTERM on to it.
+	 * Quit with Ctrl-C (a second one confirms) and wait for script(1) to
+	 * exit, which it does once the program has. Failing that, SIGTERM: the
+	 * program runs in a session of its own under script(1), out of reach of
+	 * signals to script, but script passes SIGTERM on to it.
 	 * @param timeout_ms how long to wait for each way of quitting
 	 */
 	async close(timeout_ms: number): Promise<void> {
 		const deadline = performance.now() + timeout_ms;
 		while (this.#exit_code === undefined && performance.now() < deadline) {
 			this.type("\x03");
-			await sleep(300);
+			await Promise.race([this.#exited, sleep(300)]);
 		}
 		if (this.#exit_code === undefined) {
 			this.#log.warn(`session ignored Ctrl-C for ${timeout_ms} ms; terminating it:\n${this.tail()}`);
