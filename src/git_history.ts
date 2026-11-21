@@ -1,7 +1,9 @@
 // Writes a series of commits, each the whole tree of one snapshot, as the
 // main branch of a git repository, with a tag on each commit. git does all
 // the writing, through git fast-import, so that the commit IDs depend only on
-// the snapshots, wherever git runs.
+// the snapshots, wherever git runs. The repository is the writer's: each
+// write replaces main, checks it out, and drops the histories main had
+// before, so that work on the history belongs in a clone of it.
 
 import { execFile, spawn } from "node:child_process";
 import type { ChildProcessByStdio } from "node:child_process";
@@ -102,7 +104,8 @@ export class HistoryWriter {
 		}
 	}
 
-	/** Waits for git to finish writing, deletes stale tags, and checks out main. */
+	/** Waits for git to finish writing, deletes stale tags, checks out main,
+	 * and drops the objects of the histories main had before. */
 	async close(): Promise<void> {
 		this.#importer.stdin.end("done\n");
 		const [code] = await this.#exited;
@@ -114,5 +117,8 @@ export class HistoryWriter {
 		}
 		// Rather than reset --hard, which would keep HEAD where someone left it, e.g. on an old version
 		await exec_file("git", ["-C", this.#dir, "checkout", "--quiet", "--force", "main"]);
+		// Each rewrite of main would otherwise stay reachable from the reflogs.
+		await exec_file("git", ["-C", this.#dir, "reflog", "expire", "--expire=now", "refs/heads/main", "HEAD"]);
+		await exec_file("git", ["-C", this.#dir, "gc", "--prune=now", "--quiet"]);
 	}
 }
