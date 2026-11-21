@@ -12,7 +12,8 @@
     "context": "unshare --map-current-user --net --pid --fork --kill-child --keep-caps node src/measure_context.ts",
     "context-chart": "node src/build_context_chart.ts",
     "prompt-history": "node src/build_prompt_history.ts",
-    "pipeline": "pnpm run download && pnpm run process && pnpm run analyze && pnpm run chart && pnpm run composition-chart && pnpm run context && pnpm run context-chart && pnpm run prompt-history",
+    "code-history": "node --max-old-space-size=16000 src/build_code_history.ts",
+    "pipeline": "pnpm run download && pnpm run process && pnpm run analyze && pnpm run chart && pnpm run composition-chart && pnpm run context && pnpm run context-chart && pnpm run prompt-history && pnpm run code-history",
     "check": "tsc --noEmit && oxlint",
     "speed": "unshare --map-current-user --net --pid --mount-proc --fork --kill-child --keep-caps node src/measure_speed.ts",
     "speed-chart": "node src/build_speed_chart.ts"

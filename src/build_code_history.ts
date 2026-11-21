@@ -1,0 +1,313 @@
+// Builds code-history/, a git repository with one commit per version of the
+// Claude Code extension for VS Code, dated at the version's release and
+// tagged with the version, e.g. `git diff 2.1.329 2.1.330`. Each commit holds
+// the extension's text files, laid out as in the installed extension:
+// extension.js and webview/index.js deminified, the stylesheets formatted, and
+// the rest (package.json, ...) as they are.
+//
+// Deminifying renames every binding (declared name) of a bundle and formats
+// the code. A binding keeps its name from version to version, even though the
+// minifier names everything anew in each build, by continuing the binding it
+// matches in the version before (see code_matching.ts). The renamed code is
+// verified to be the same program as the original (see deminify.ts), so that
+// a commit's files can replace the installed extension's own.
+//
+// The build makes three passes over the versions: the first matches each
+// version's bindings to the version before, giving each binding an identity
+// that it keeps while it is matched; the second gives each identity a name,
+// from the bundler's exports or from data/code_names.jsonl (written by
+// name_code_history.ts); the third renames each version, keeping each
+// identity's name from the version before unless a clash forces a change,
+// and commits it.
+
+import { availableParallelism, totalmem } from "node:os";
+import { Worker } from "node:worker_threads";
+import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
+import { A } from "ayy";
+import { binding_keys, match_bindings } from "./code_matching.ts";
+import { load_names } from "./code_names.ts";
+import type { Prepared } from "./code_matching.ts";
+import type { Task, TaskResult } from "./code_history_worker.ts";
+import { is_usable_name, resolve_names } from "./deminify.ts";
+import type { Analysis, BindingKind } from "./deminify.ts";
+import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
+import type { Version } from "./extension_versions.ts";
+import { HistoryWriter } from "./git_history.ts";
+
+const OUTPUT_DIR = "code-history";
+/** Author and committer of every commit. */
+const IDENTITY = "code-history <code-history@localhost>";
+/** Peak memory of a worker deminifying the biggest bundle, plus headroom. */
+const WORKER_BYTES = 3 * 2 ** 30;
+/** Versions in flight at once, beyond the one being worked on. */
+const LOOKAHEAD = 8;
+/** Placeholder names, by kind: a top-level binding's gets its identity's number. */
+const PLACEHOLDERS: Record<BindingKind, string> = {
+	function: "fn",
+	class:    "Class",
+	var:      "v",
+	let:      "v",
+	const:    "v",
+	param:    "p",
+	catch:    "error",
+	private:  "field",
+};
+
+const log = getLogger(["code-history"]);
+
+/** What the first two passes learn about one bundle path's bindings. */
+interface Identities {
+	/** For each version index, for each of the bundle's bindings in that
+	 * version, its identity; undefined where the version lacks the bundle. */
+	per_version: (Int32Array | undefined)[];
+	/** For each identity, how its binding is declared where it first appears. */
+	kinds: BindingKind[];
+	/** For each identity, whether its binding is top-level. */
+	top_level: boolean[];
+	/** For each identity, the name it is first exported as, if any. */
+	export_names: (string | undefined)[];
+	/** For each identity, its binding's key (see binding_keys) where it last appears. */
+	keys: string[];
+	/** For each identity, its name. */
+	names: string[];
+}
+
+/** Runs tasks on a fixed number of worker threads. */
+class WorkerPool {
+	readonly #idle: Worker[] = [];
+	readonly #queue: { task: Task, resolve: (result: TaskResult) => void, reject: (error: Error) => void }[] = [];
+	readonly #workers: Worker[] = [];
+
+	/**
+	 * @param size how many workers to start
+	 */
+	constructor(size: number) {
+		for (let i = 0; i < size; i++) {
+			const worker = new Worker(new URL("./code_history_worker.ts", import.meta.url), {
+				resourceLimits: { maxOldGenerationSizeMb: WORKER_BYTES / 2 ** 20 },
+			});
+			this.#workers.push(worker);
+			this.#idle.push(worker);
+		}
+	}
+
+	/**
+	 * @param task what to do
+	 * @returns the task's result, once a worker is free and has done it
+	 */
+	run<T extends TaskResult>(task: Task): Promise<T> {
+		return new Promise<T>((resolve, reject) => {
+			this.#queue.push({ task, resolve: resolve as (result: TaskResult) => void, reject });
+			this.#dispatch();
+		});
+	}
+
+	#dispatch(): void {
+		while (this.#idle.length > 0 && this.#queue.length > 0) {
+			const worker = this.#idle.pop()!;
+			const { task, resolve, reject } = this.#queue.shift()!;
+			worker.once("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
+				this.#idle.push(worker);
+				if (message.ok) {
+					resolve(message.result);
+				} else {
+					reject(new Error(message.error));
+				}
+				this.#dispatch();
+			});
+			worker.postMessage(task);
+		}
+	}
+
+	async close(): Promise<void> {
+		await Promise.all(this.#workers.map((worker) => worker.terminate()));
+	}
+}
+
+/**
+ * Starts tasks for the versions in a window ahead of the one being worked
+ * on, so that workers stay busy.
+ * @param versions every version
+ * @param start begins the work for a version
+ * @returns a function to get a version's result, which starts the window's next version
+ */
+function prefetching<T>(versions: readonly Version[], start: (version: Version) => Promise<T>): (v: number) => Promise<T> {
+	/** Results not yet taken, by version index; taken ones are let go, to be collected. */
+	const started = new Map<number, Promise<T>>();
+	let next = 0;
+	return (v: number) => {
+		for (; next < Math.min(versions.length, v + LOOKAHEAD + 1); next++) {
+			const promise = start(versions[next]!);
+			// Failures surface when the version's result is awaited.
+			promise.catch(() => {});
+			started.set(next, promise);
+		}
+		const result = started.get(v);
+		A(result !== undefined, () => `version ${v} taken twice or out of order`);
+		started.delete(v);
+		return result;
+	};
+}
+
+/**
+ * The first pass: matches each version of each bundle to its version before.
+ * @param versions every version, oldest first
+ * @param pool workers
+ * @returns for each bundle path, what the pass learned
+ */
+async function assign_identities(versions: readonly Version[], pool: WorkerPool): Promise<Map<string, Identities>> {
+	const result = new Map<string, Identities>();
+	for (const path of BUNDLES.keys()) {
+		result.set(path, { per_version: [], kinds: [], top_level: [], export_names: [], keys: [], names: [] });
+	}
+	const previous = new Map<string, { prepared: Prepared, identities: Int32Array }>();
+	const next = prefetching(versions, async (version) => {
+		const files = await read_files(version);
+		const prepared = new Map<string, Prepared>();
+		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
+			prepared.set(path, await pool.run<Prepared>({ kind: "prepare", code: files.get(path)!, source_type, label: `${version.version}/${path}` }));
+		}));
+		return prepared;
+	});
+	for (let v = 0; v < versions.length; v++) {
+		const prepared = await next(v);
+		for (const [path, current] of prepared) {
+			const table = result.get(path)!;
+			const { analysis } = current;
+			const before = previous.get(path);
+			const matched = before === undefined ? undefined : match_bindings(before.prepared, current);
+			const keys = binding_keys(current);
+			const identities = new Int32Array(analysis.bindings.length);
+			analysis.bindings.forEach((binding, id) => {
+				const old = matched?.b_to_a[id] ?? -1;
+				let identity = old === -1 ? -1 : before!.identities[old]!;
+				if (identity === -1) {
+					identity = table.kinds.length;
+					table.kinds.push(binding.kind);
+					table.top_level.push(binding.scope === analysis.top_scope);
+					table.export_names.push(undefined);
+					table.keys.push("");
+				}
+				identities[id] = identity;
+				table.keys[identity] = keys[id]!;
+				const exported = analysis.export_names.get(id);
+				if (table.export_names[identity] === undefined && exported !== undefined && is_usable_name(exported)) {
+					table.export_names[identity] = exported;
+				}
+			});
+			table.per_version[v] = identities;
+			previous.set(path, { prepared: current, identities });
+			if (matched !== undefined) {
+				const { stats } = matched;
+				log.info(`${versions[v]!.version} ${path}: ${stats.bindings_matched} of ${stats.bindings} bindings continue one of ${before!.prepared.analysis.bindings.length}; ${stats.units - stats.units_identical - stats.units_similar} of ${stats.units} units new`);
+			} else {
+				log.info(`${versions[v]!.version} ${path}: first version, ${analysis.bindings.length} bindings`);
+			}
+		}
+	}
+	return result;
+}
+
+/**
+ * The second pass: names each identity, by the name it is exported as, else
+ * the name Claude gave its binding where it last appears, else a placeholder.
+ * @param table one bundle path's identities
+ * @param given names Claude gave, by binding key
+ */
+function name_identities(table: Identities, given: ReadonlyMap<string, string>): void {
+	table.names = table.kinds.map((kind, identity) =>
+		table.export_names[identity]
+		?? given.get(table.keys[identity]!)
+		?? (table.top_level[identity] ? `${PLACEHOLDERS[kind]}_${identity}` : PLACEHOLDERS[kind]));
+}
+
+/**
+ * The third pass: renames and commits each version.
+ * @param versions every version, oldest first
+ * @param tables for each bundle path, its identities
+ * @param pool workers
+ */
+async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, pool: WorkerPool): Promise<void> {
+	const writer = await HistoryWriter.open(OUTPUT_DIR, IDENTITY, versions.map((version) => version.version));
+	const next = prefetching(versions, async (version) => {
+		const files = await read_files(version);
+		const analyses = new Map<string, Analysis>();
+		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
+			analyses.set(path, await pool.run<Analysis>({ kind: "analyze", code: files.get(path)!, source_type, label: `${version.version}/${path}` }));
+		}));
+		return { files, analyses };
+	});
+	/** For each bundle path, the name each identity had last. */
+	const last_names = new Map<string, Map<number, string>>([...BUNDLES.keys()].map((path) => [path, new Map()]));
+	let committed: Promise<void> = Promise.resolve();
+	const in_flight: Promise<void>[] = [];
+	for (let v = 0; v < versions.length; v++) {
+		if (in_flight.length > LOOKAHEAD) {
+			await in_flight.shift();
+		}
+		const version = versions[v]!;
+		const { files, analyses } = await next(v);
+		const outputs = new Map<string, Promise<string>>();
+		for (const [path, text] of files) {
+			const label = `${version.version}/${path}`;
+			const analysis = analyses.get(path);
+			if (analysis === undefined) {
+				outputs.set(path, path.endsWith(".css") ? pool.run<string>({ kind: "format_css", code: text, label }) : Promise.resolve(text));
+				continue;
+			}
+			const table = tables.get(path)!;
+			const identities = table.per_version[v]!;
+			A.eq(identities.length, analysis.bindings.length, () => `${label}: binding count differs between passes`);
+			const had = last_names.get(path)!;
+			const wanted = Array.from(identities, (identity) => had.get(identity) ?? table.names[identity]!);
+			const names = resolve_names(analysis, wanted, Array.from(identities, (identity) => had.has(identity)));
+			identities.forEach((identity, id) => had.set(identity, names[id]!));
+			outputs.set(path, pool.run<string>({ kind: "emit", analysis, names, label }));
+		}
+		const tree = (async () => new Map(await Promise.all([...outputs].map(async ([path, output]) => [path, await output] as const))))();
+		tree.catch(() => {});
+		committed = committed.then(async () => {
+			await writer.commit({ tag: version.version, message: `${version.version}\n\nFrom ${version.vsix_file}\n`, time: version.time, files: await tree });
+			log.info(`${version.version}: committed`);
+		});
+		in_flight.push(committed);
+	}
+	await committed;
+	await writer.close();
+}
+
+async function main(): Promise<void> {
+	await configure({
+		sinks:   { console: getConsoleSink() },
+		loggers: [
+			{ category: "code-history",      sinks: ["console"], lowestLevel: "info" },
+			{ category: "git-history",       sinks: ["console"], lowestLevel: "info" },
+			{ category: ["logtape", "meta"], sinks: ["console"], lowestLevel: "warning" },
+		],
+	});
+	const only = process.argv[2];
+	let versions = await load_versions();
+	if (only !== undefined) {
+		// e.g. "2.1.300-": the versions from 2.1.300 on, for trying changes quickly
+		const from = versions.findIndex((version) => version.version === only.replace(/-$/, ""));
+		A.neq(from, -1, () => `no version ${only}`);
+		versions = only.endsWith("-") ? versions.slice(from) : versions.slice(from, from + 1);
+	}
+	const workers = Math.max(1, Math.min(availableParallelism() - 1, Math.floor((totalmem() * 0.6) / WORKER_BYTES)));
+	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers`);
+	const pool = new WorkerPool(workers);
+	try {
+		const tables = await assign_identities(versions, pool);
+		const given  = await load_names();
+		for (const [path, table] of tables) {
+			name_identities(table, given);
+			const named = table.keys.filter((key, identity) => table.export_names[identity] !== undefined || given.has(key)).length;
+			log.info(`${path}: ${table.kinds.length} identities, ${named} of them named`);
+		}
+		await commit_versions(versions, tables, pool);
+	} finally {
+		await pool.close();
+	}
+}
+
+await main();
