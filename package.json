@@ -16,6 +16,7 @@
     "name-code-history": "node --max-old-space-size=12000 src/name_code_history.ts",
     "pipeline": "pnpm run download && pnpm run process && pnpm run analyze && pnpm run chart && pnpm run composition-chart && pnpm run context && pnpm run context-chart && pnpm run prompt-history && pnpm run code-history",
     "check": "tsc --noEmit && oxlint",
+    "test": "vitest run",
     "speed": "unshare --map-current-user --net --pid --mount-proc --fork --kill-child --keep-caps node src/measure_speed.ts",
     "speed-chart": "node src/build_speed_chart.ts"
   },
@@ -36,6 +37,7 @@
     "@types/node": "^26.2.0",
     "oxlint": "^1.79.0",
     "oxlint-tsgolint": "^7.0.2001",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
   }
 }

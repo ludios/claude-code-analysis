@@ -1,7 +1,11 @@
 // Finds every binding (declared name) in a minified JavaScript bundle, renames
-// bindings without changing what the program does, and checks that a renamed
-// program is the same program: the same syntax tree apart from binding names,
-// with every identifier resolving to the declaration it resolved to before.
+// bindings, and checks that a renamed program is the same program: free of
+// syntax errors, with the same syntax tree apart from binding names, and with
+// every identifier resolving to the declaration it resolved to before. The
+// renamed program then does what the original did, except where code looks
+// at names or source text themselves: a function's or class's `name`, and
+// Function.prototype.toString(); in a minified bundle, those were the
+// minifier's names already.
 
 import { analyze as analyze_scopes } from "eslint-scope";
 import type { Scope as EslintScope, Variable } from "eslint-scope";
@@ -83,13 +87,19 @@ export interface Analysis {
 }
 
 /** Words that can't name a binding in strict code, plus names whose rebinding
- * would be confusing or an error, e.g. "constructor" for a private name. */
+ * would be confusing or an error: "constructor" for a private name, and
+ * "async" for the target of a for-of loop (`for (async of xs)`). */
 const UNUSABLE_NAMES = new Set((
 	"await break case catch class const continue debugger default delete do else enum export extends false " +
 	"finally for function if import in instanceof new null return super switch this throw true try typeof var " +
 	"void while with yield let static implements interface package private protected public " +
-	"arguments eval undefined NaN Infinity globalThis constructor"
+	"arguments eval undefined NaN Infinity globalThis constructor async"
 ).split(" "));
+/** Parameters of the function that Node.js wraps a CommonJS module in. A
+ * top-level `var require` would be that parameter, not a binding of its own. */
+const COMMONJS_WRAPPER_PARAMETERS = new Set(["exports", "require", "module", "__filename", "__dirname"]);
+/** Declarations that would make a module's names visible to other modules. */
+const MODULE_DECLARATIONS = new Set(["ImportDeclaration", "ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"]);
 
 /** Formatting of deminified code. It changes no string, so that the code
  * does what the original did. oxfmt takes widths up to 320. */
@@ -112,13 +122,15 @@ interface Node {
 }
 
 /**
+ * Throws on syntax errors, those that only scope analysis finds included,
+ * such as a name declared twice in one block.
  * @param code source text
  * @param source_type how the host runs the file
  * @param label for error messages, e.g. the file's path
  * @returns the syntax tree, without parenthesized-expression nodes
  */
 export function parse(code: string, source_type: SourceType, label: string): Program {
-	const result = parseSync(label, code, { lang: "js", sourceType: source_type, preserveParens: false, range: true });
+	const result = parseSync(label, code, { lang: "js", sourceType: source_type, preserveParens: false, range: true, showSemanticErrors: true });
 	A.eq(result.errors.length, 0, () => `${label}: parse errors: ${result.errors.slice(0, 3).map((e) => e.message).join("; ")}`);
 	return result.program;
 }
@@ -196,8 +208,10 @@ function export_getters(node: Node): [number, string][] {
 
 /**
  * Throws on constructs that would make renaming unsound or that eslint-scope
- * doesn't model: `with`, direct `eval`, and (in sloppy code, where Annex B
- * hoists them) plain function declarations nested in blocks.
+ * doesn't model: `with`, direct `eval`, (in sloppy code, where Annex B hoists
+ * them) plain function declarations nested in blocks, a shorthand
+ * `{__proto__}`, which would set the prototype once written out, and imports
+ * and exports, whose names other modules see.
  * @param program the syntax tree
  * @param source_type how the host runs the file
  * @param label for error messages
@@ -206,10 +220,12 @@ function export_getters(node: Node): [number, string][] {
 function inspect_program(program: Program, source_type: SourceType, label: string): Findings {
 	const shorthand_starts = new Set<number>();
 	const exports: [number, string][] = [];
-	const stack: [Node, Node | null][] = [[program as unknown as Node, null]];
+	// Entries are [node, where it is]
+	const stack: [Node, "in_body" | "body" | "other"][] = [[program as unknown as Node, "other"]];
 	while (stack.length > 0) {
-		const [node, parent] = stack.pop()!;
+		const [node, place] = stack.pop()!;
 		A.neq(node.type, "WithStatement", () => `${label}: \`with\` at ${node.start}`);
+		A(!MODULE_DECLARATIONS.has(node.type), () => `${label}: ${node.type} at ${node.start}`);
 		if (node.type === "CallExpression") {
 			const callee = node["callee"] as Node;
 			A(!(callee.type === "Identifier" && callee["name"] === "eval"), () => `${label}: direct eval at ${node.start}`);
@@ -220,43 +236,21 @@ function inspect_program(program: Program, source_type: SourceType, label: strin
 			}
 		}
 		if (node.type === "Property" && node["shorthand"] === true) {
+			A.neq((node["key"] as Node)["name"], "__proto__", () => `${label}: shorthand __proto__ at ${node.start}`);
 			shorthand_starts.add(node.start);
 		}
 		// Annex B hoists only plain functions, not async or generator ones.
 		if (node.type === "FunctionDeclaration" && source_type === "commonjs" && node["async"] !== true && node["generator"] !== true) {
-			A(parent !== null && (parent.type === "Program" || (parent.type === "BlockStatement" && is_function_body(parent))), () =>
-				`${label}: function declaration nested in a block at ${node.start}`);
+			A.eq(place, "in_body", () => `${label}: function declaration nested in a block at ${node.start}`);
 		}
+		// Statements directly in the program, or in a function's body block
+		const statements = node.type === "Program" || place === "body";
+		const body = node.type.includes("Function") && (node["body"] as Node).type === "BlockStatement" ? node["body"] : undefined;
 		for (const child of children(node).toReversed()) {
-			stack.push([child, node]);
+			stack.push([child, statements ? "in_body" : child === body ? "body" : "other"]);
 		}
 	}
 	return { shorthand_starts, exports };
-}
-
-/** Function bodies seen by check_program, so that it can tell them from other blocks. */
-const function_bodies = new WeakSet<Node>();
-
-/**
- * @param block a BlockStatement
- * @returns whether it is the body of a function
- */
-function is_function_body(block: Node): boolean {
-	return function_bodies.has(block);
-}
-
-/**
- * @param program the syntax tree
- */
-function note_function_bodies(program: Program): void {
-	const stack: Node[] = [program as unknown as Node];
-	while (stack.length > 0) {
-		const node = stack.pop()!;
-		if (node.type.includes("Function") && (node["body"] as Node | null)?.type === "BlockStatement") {
-			function_bodies.add(node["body"] as Node);
-		}
-		stack.push(...children(node));
-	}
 }
 
 /**
@@ -305,6 +299,52 @@ function top_level_units(program: Program): Unit[] {
 }
 
 /**
+ * Makes each scope between a `var` declaration and the scope it hoists to
+ * count the var as an outer binding that the scope refers to, so that no
+ * binding of that scope takes the var's name: `{ let v; var v; }` is an error.
+ * @param scopes the variables' scopes, each with its outer_refs, which this extends
+ * @param bindings their bindings
+ */
+function reserve_hoisted_names(scopes: Scope[], bindings: readonly Binding[]): void {
+	const child_scopes: number[][] = scopes.map(() => []);
+	scopes.forEach((scope, i) => {
+		if (scope.parent !== -1) {
+			// In order of position, as eslint-scope makes scopes in source order.
+			child_scopes[scope.parent]!.push(i);
+		}
+	});
+	/** The child of `scope` whose range holds `position`, or -1 */
+	const child_at = (scope: number, position: number): number => {
+		const list = child_scopes[scope]!;
+		let low = 0;
+		let high = list.length;
+		while (low < high) {
+			const mid = (low + high) >>> 1;
+			if (scopes[list[mid]!]!.start <= position) {
+				low = mid + 1;
+			} else {
+				high = mid;
+			}
+		}
+		const candidate = list[low - 1];
+		return candidate !== undefined && position < scopes[candidate]!.end ? candidate : -1;
+	};
+	bindings.forEach((binding, id) => {
+		if (binding.kind !== "var") {
+			return;
+		}
+		for (const start of binding.starts) {
+			for (let scope = child_at(binding.scope, start); scope !== -1; scope = child_at(scope, start)) {
+				const refs = scopes[scope]!.outer_refs;
+				if (!refs.includes(id)) {
+					refs.push(id);
+				}
+			}
+		}
+	});
+}
+
+/**
  * Adds each class body as a scope, holding the class's private names as
  * bindings. A private name refers to the innermost enclosing class that
  * declares it.
@@ -319,14 +359,10 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
 	const declared = new Map<number, Map<string, number>>();
 	/** Private name uses: [name, offset after the "#", innermost class body]. */
 	const uses: [string, number, number][] = [];
-	// Entries are [node, enclosing class body's scope index]; a class body's
-	// scope ends where the walk leaves it, marked by a null node.
-	const stack: [Node | null, number][] = [[program as unknown as Node, -1]];
+	// Entries are [node, index of the innermost class body's scope holding it, or -1]
+	const stack: [Node, number][] = [[program as unknown as Node, -1]];
 	while (stack.length > 0) {
 		const [node, outer] = stack.pop()!;
-		if (node === null) {
-			continue;
-		}
 		let inner = outer;
 		if (node.type === "ClassBody") {
 			inner = scopes.length;
@@ -388,7 +424,6 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
  */
 export function analyze(code: string, source_type: SourceType, label: string): Analysis {
 	const program = parse(code, source_type, label);
-	note_function_bodies(program);
 	const { shorthand_starts, exports } = inspect_program(program, source_type, label);
 	const manager = analyze_scopes(program as never, {
 		ecmaVersion:      2025,
@@ -420,6 +455,8 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 			}
 			const binding = bindings[id]!;
 			A.eq(binding.name, variable.name, () => `${label}: one identifier declares ${binding.name} and ${variable.name}`);
+			// A declared `arguments` would be the implicit one, which has no definition.
+			A.neq(variable.name, "arguments", () => `${label}: \`arguments\` declared at ${binding.declared_at}`);
 			binding_of_variable.set(variable, id);
 			for (const def of variable.defs) {
 				binding_of_identifier.set(def.name, id);
@@ -433,6 +470,13 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		const block = scope.block as unknown as Node;
 		return { parent, start: block.start, end: block.end, bindings: own, outer_refs: [], free_names: [] };
 	});
+	const top_scope = scopes.findIndex((scope) => scope.parent === 0);
+	A.eq(scopes.filter((scope) => scope.parent === 0).length, 1, () => `${label}: expected one scope inside the global scope`);
+	if (source_type === "commonjs") {
+		for (const id of scopes[top_scope]!.bindings) {
+			A(!COMMONJS_WRAPPER_PARAMETERS.has(bindings[id]!.name), () => `${label}: top-level ${bindings[id]!.name} redeclares a parameter of the CommonJS wrapper`);
+		}
+	}
 	manager.scopes.forEach((scope, i) => {
 		const outer = new Set<number>();
 		const free  = new Set<string>();
@@ -448,6 +492,7 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		scopes[i]!.outer_refs = [...outer].toSorted((a, b) => a - b);
 		scopes[i]!.free_names = [...free].toSorted();
 	});
+	reserve_hoisted_names(scopes, bindings);
 
 	add_private_names(program, scopes, bindings, label);
 
@@ -464,8 +509,6 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		A.lt(occurrences[i - 1]![0], occurrences[i]![0], () => `${label}: two bindings are named at ${occurrences[i]![0]}`);
 	}
 
-	const top_scope = scopes.findIndex((scope) => scope.parent === 0);
-	A.eq(scopes.filter((scope) => scope.parent === 0).length, 1, () => `${label}: expected one scope inside the global scope`);
 	const analysis: Analysis = {
 		code,
 		source_type,
@@ -509,10 +552,18 @@ export function binding_at(analysis: Analysis, start: number): number {
 
 /**
  * @param name a candidate binding name
+ * @returns whether it is spelled like an identifier (in ASCII)
+ */
+export function is_identifier(name: string): boolean {
+	return /^[A-Za-z_$][\w$]*$/.test(name);
+}
+
+/**
+ * @param name a candidate binding name
  * @returns whether it may name a binding
  */
 export function is_usable_name(name: string): boolean {
-	return /^[A-Za-z_$][\w$]*$/.test(name) && !UNUSABLE_NAMES.has(name);
+	return is_identifier(name) && !UNUSABLE_NAMES.has(name);
 }
 
 /**
