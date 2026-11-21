@@ -466,12 +466,19 @@ class HeadlessDriver implements Driver {
 				throw error;
 			}
 			pending.done.reject(error);
-		} else if (pending !== undefined && this.#launch.model.has_ended(pending.index)) {
+			return;
+		}
+		// A background subagent's report gets a result of its own, which can
+		// arrive while the pending turn's last reply is still being read.
+		if (message.origin?.kind === "task-notification") {
+			return;
+		}
+		if (pending !== undefined && this.#launch.model.has_ended(pending.index)) {
 			this.#pending = undefined;
 			pending.done.resolve();
-		} else if (message.origin?.kind !== "task-notification") {
-			log.warn("{label}: result before the end of a turn: {line}", () => ({ label: this.#launch.label, line: line.slice(0, 1000) }));
+			return;
 		}
+		log.warn("{label}: result before the end of a turn: {line}", () => ({ label: this.#launch.label, line: line.slice(0, 1000) }));
 	}
 }
 
