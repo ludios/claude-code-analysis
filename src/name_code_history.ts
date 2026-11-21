@@ -438,7 +438,9 @@ class BundleNamer {
 			await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
 				while (next < chunks.length && this.#available() > 0) {
 					const c = next++;
-					named += await this.#name_chunk(rendered!, chunks[c]!, `${path} round ${round} chunk ${c + 1}/${chunks.length}`);
+					// Not `named += await`, which would read `named` before awaiting
+					const count = await this.#name_chunk(rendered!, chunks[c]!, `${path} round ${round} chunk ${c + 1}/${chunks.length}`);
+					named += count;
 				}
 			}));
 			log.info(`${path}: round ${round}: named ${named} of ${wanted}`);
