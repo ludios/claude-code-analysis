@@ -143,10 +143,11 @@ export interface CanonicalUnits {
 
 /**
  * @param units a file's units
- * @param position an offset inside one of them
- * @returns the index of that unit
+ * @param position an offset in the file
+ * @returns the index of the first unit that ends after the offset, which
+ * holds it unless the offset is between units; or units.length
  */
-export function unit_at(units: readonly Unit[], position: number): number {
+export function unit_index(units: readonly Unit[], position: number): number {
 	let low = 0;
 	let high = units.length;
 	while (low < high) {
@@ -157,8 +158,18 @@ export function unit_at(units: readonly Unit[], position: number): number {
 			high = mid;
 		}
 	}
-	A(low < units.length && units[low]!.start <= position, () => `offset ${position} is in no unit`);
 	return low;
+}
+
+/**
+ * @param units a file's units
+ * @param position an offset inside one of them
+ * @returns the index of that unit
+ */
+export function unit_at(units: readonly Unit[], position: number): number {
+	const index = unit_index(units, position);
+	A(index < units.length && units[index]!.start <= position, () => `offset ${position} is in no unit`);
+	return index;
 }
 
 /**
