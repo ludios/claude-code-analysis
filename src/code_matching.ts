@@ -1,0 +1,722 @@
+// Matches the bindings of one version of a bundle to those of the version
+// before, so that a binding can keep its name from version to version even
+// though the minifier names everything anew in each build.
+//
+// Code is compared in a canonical form, in which each binding's name is
+// replaced by a placeholder: one numbered in order of first appearance for
+// each binding declared in the code at hand, and one shared by all bindings
+// declared elsewhere. The file's units (top-level statements and
+// declarators) are aligned like the lines of a diff, and units left over are
+// paired by similarity. A local binding continues the binding at the same
+// place in the paired unit. A top-level binding continues the old binding
+// with the most evidence for it: being declared at the same place in paired
+// units, and being referred to at the same places.
+
+import { createHash } from "node:crypto";
+import { A } from "ayy";
+import type { Analysis } from "./deminify.ts";
+
+/** Placeholder for a binding declared outside the canonicalized code: a
+ * private-use character, which minified code leaves out (or escapes). */
+const OUTER = "\uE000";
+/** Start of the placeholder for a binding declared in the canonicalized
+ * code, followed by its number. */
+const INNER = "\uE001";
+/** Every INNER placeholder. */
+const INNER_PLACEHOLDERS = /\uE001\d+/g;
+/** Tokens of canonical text, for similarity and for aligning references. */
+const TOKEN = /\uE000|\uE001\d+|[\w$]+|"(?:[^"\\]|\\.)*"|\S/g;
+/** Units that canonicalize to a text shorter than this (e.g. `var x`) are
+ * told apart by where they are first used. */
+const SHORT_UNIT = 40;
+/** How much code after a declaration identifies it, when its scope changed. */
+const SNIPPET_LENGTH = 60;
+/** Number of MinHash slots in a unit's similarity signature. */
+const SIGNATURE_SLOTS = 64;
+/** Evidence that a top-level binding continues an old one: being declared
+ * at the same place in identical units, the same in identical units as
+ * short as `var x`, the same in paired units that differ, and each
+ * reference at the same place in paired units. */
+const WEIGHT_IDENTICAL = 4;
+const WEIGHT_SHORT     = 1;
+const WEIGHT_SIMILAR   = 2;
+const WEIGHT_REFERENCE = 1;
+/** Fraction of equal signature slots above which two units count as similar. */
+const SIMILAR = 0.5;
+/** Gaps with at most this many candidate pairs are aligned in order by
+ * dynamic programming; bigger ones are paired greedily. */
+const MAX_DP_PAIRS = 250_000;
+
+/** What became of each unit and binding, for logging. */
+export interface MatchStats {
+	units: number;
+	units_identical: number;
+	units_similar: number;
+	bindings: number;
+	bindings_matched: number;
+}
+
+interface Canonical {
+	text: string;
+	/** Bindings declared in the range, in order of first appearance. */
+	bindings: number[];
+	/** Binding named by each OUTER placeholder, in order. */
+	outer: number[];
+}
+
+/**
+ * @param text any string
+ * @returns a short digest of it
+ */
+function digest(text: string): string {
+	return createHash("sha1").update(text).digest("base64url");
+}
+
+/**
+ * @param analysis a file's analysis
+ * @param start an offset in its source
+ * @returns the index of the first occurrence at or after `start`
+ */
+function first_occurrence(analysis: Analysis, start: number): number {
+	const starts = analysis.occurrence_starts;
+	let low = 0;
+	let high = starts.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (starts[mid]! < start) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	return low;
+}
+
+/**
+ * @param analysis a file's analysis
+ * @param start start of a source range
+ * @param end end of the range
+ * @param prefix text to put first, e.g. a declarator's "var"
+ * @returns the range's canonical form
+ */
+function canonical(analysis: Analysis, start: number, end: number, prefix: string): Canonical {
+	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts } = analysis;
+	const local = new Map<number, number>();
+	const outer: number[] = [];
+	const parts = [prefix, " "];
+	let at = start;
+	for (let i = first_occurrence(analysis, start); i < occurrence_starts.length && occurrence_starts[i]! < end; i++) {
+		const position = occurrence_starts[i]!;
+		const id       = occurrence_bindings[i]!;
+		const binding  = bindings[id]!;
+		let placeholder = OUTER;
+		if (binding.declared_at >= start && binding.declared_at < end) {
+			let k = local.get(id);
+			if (k === undefined) {
+				k = local.size;
+				local.set(id, k);
+			}
+			placeholder = `${INNER}${k}`;
+		} else {
+			outer.push(id);
+		}
+		parts.push(code.slice(at, position), shorthand_starts.has(position) ? `${binding.name}:${placeholder}` : placeholder);
+		at = position + binding.name.length;
+	}
+	parts.push(code.slice(at, end));
+	return { text: parts.join(""), bindings: [...local.keys()], outer };
+}
+
+/** A file's units in canonical form. */
+export interface CanonicalUnits {
+	texts: string[];
+	/** For each unit, its digest, extended for short units by where they're used. */
+	keys: string[];
+	/** For each unit, the bindings it declares, in order of first appearance. */
+	bindings: number[][];
+	/** For each unit, the binding named by each OUTER placeholder. */
+	outer: number[][];
+}
+
+/**
+ * @param analysis a file's analysis
+ * @param position an offset inside one of its units
+ * @returns the index of that unit
+ */
+function unit_at(analysis: Analysis, position: number): number {
+	const units = analysis.units;
+	let low = 0;
+	let high = units.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (units[mid]!.end <= position) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	A(low < units.length && units[low]!.start <= position, () => `offset ${position} is in no unit`);
+	return low;
+}
+
+/**
+ * @param analysis a file's analysis
+ * @returns its units in canonical form
+ */
+function canonical_units(analysis: Analysis): CanonicalUnits {
+	const forms = analysis.units.map((unit) => canonical(analysis, unit.start, unit.end, unit.prefix));
+	const texts = forms.map((form) => form.text);
+	const keys  = texts.map((text) => digest(text));
+	forms.forEach((form, u) => {
+		const first = form.bindings[0];
+		if (form.text.length >= SHORT_UNIT || first === undefined) {
+			return;
+		}
+		// e.g. `var x`: say where the binding is first used outside the unit, as
+		// the using unit's key and the occurrence's index among that unit's.
+		const unit = analysis.units[u]!;
+		const use  = analysis.bindings[first]!.starts.find((start) => start < unit.start || start >= unit.end);
+		if (use === undefined) {
+			return;
+		}
+		const using = unit_at(analysis, use);
+		const index = first_occurrence(analysis, use) - first_occurrence(analysis, analysis.units[using]!.start);
+		keys[u] = digest(`${texts[u]}\0${keys[using]}\0${index}`);
+	});
+	return { texts, keys, bindings: forms.map((form) => form.bindings), outer: forms.map((form) => form.outer) };
+}
+
+/**
+ * @param values distinct values in some order
+ * @returns the indices of a longest increasing subsequence of them
+ */
+function longest_increasing(values: readonly number[]): number[] {
+	const tails: number[] = [];
+	const previous = new Int32Array(values.length).fill(-1);
+	for (let i = 0; i < values.length; i++) {
+		let low = 0;
+		let high = tails.length;
+		while (low < high) {
+			const mid = (low + high) >>> 1;
+			if (values[tails[mid]!]! < values[i]!) {
+				low = mid + 1;
+			} else {
+				high = mid;
+			}
+		}
+		if (low > 0) {
+			previous[i] = tails[low - 1]!;
+		}
+		tails[low] = i;
+	}
+	const out: number[] = [];
+	for (let i = tails.at(-1) ?? -1; i !== -1; i = previous[i]!) {
+		out.push(i);
+	}
+	return out.toReversed();
+}
+
+/**
+ * @param keys a sequence
+ * @param start start of a range of it
+ * @param end end of the range
+ * @returns for each key in the range, its index there, or -1 if it occurs
+ * more than once
+ */
+function once_each(keys: readonly string[], start: number, end: number): Map<string, number> {
+	const index = new Map<string, number>();
+	for (let i = start; i < end; i++) {
+		index.set(keys[i]!, index.has(keys[i]!) ? -1 : i);
+	}
+	return index;
+}
+
+/**
+ * Aligns equal keys in order, like a patience diff, with a longest common
+ * subsequence where no key is unique.
+ * @param a keys of the old sequence
+ * @param b keys of the new sequence
+ * @param a_lo start of the range of a to align
+ * @param a_hi end of that range
+ * @param b_lo start of the range of b to align
+ * @param b_hi end of that range
+ * @param b_to_a receives, for each aligned index of b, its index in a
+ */
+function align_equal(a: readonly string[], b: readonly string[], a_lo: number, a_hi: number, b_lo: number, b_hi: number, b_to_a: Int32Array): void {
+	const work: [number, number, number, number][] = [[a_lo, a_hi, b_lo, b_hi]];
+	while (work.length > 0) {
+		let [a_start, a_end, b_start, b_end] = work.pop()!;
+		while (a_start < a_end && b_start < b_end && a[a_start] === b[b_start]) {
+			b_to_a[b_start++] = a_start++;
+		}
+		while (a_start < a_end && b_start < b_end && a[a_end - 1] === b[b_end - 1]) {
+			b_to_a[--b_end] = --a_end;
+		}
+		if (a_start === a_end || b_start === b_end) {
+			continue;
+		}
+		// Keys that occur once in each range anchor the alignment.
+		const a_once = once_each(a, a_start, a_end);
+		const b_once = once_each(b, b_start, b_end);
+		const anchors: [number, number][] = [];
+		for (const [key, i] of a_once) {
+			const j = b_once.get(key);
+			if (i !== -1 && j !== undefined && j !== -1) {
+				anchors.push([i, j]);
+			}
+		}
+		anchors.sort((x, y) => x[0] - y[0]);
+		if (anchors.length === 0) {
+			align_lcs(a, b, a_start, a_end, b_start, b_end, b_to_a);
+			continue;
+		}
+		const chain = longest_increasing(anchors.map(([, j]) => j)).map((k) => anchors[k]!);
+		let [a_from, b_from] = [a_start, b_start];
+		for (const [i, j] of chain) {
+			b_to_a[j] = i;
+			work.push([a_from, i, b_from, j]);
+			[a_from, b_from] = [i + 1, j + 1];
+		}
+		work.push([a_from, a_end, b_from, b_end]);
+	}
+}
+
+/**
+ * Aligns a longest common subsequence of equal keys, or, for ranges too big
+ * for that, equal keys greedily in order.
+ * @param a keys of the old sequence
+ * @param b keys of the new sequence
+ * @param a_start start of the range of a
+ * @param a_end end of that range
+ * @param b_start start of the range of b
+ * @param b_end end of that range
+ * @param b_to_a receives, for each aligned index of b, its index in a
+ */
+function align_lcs(a: readonly string[], b: readonly string[], a_start: number, a_end: number, b_start: number, b_end: number, b_to_a: Int32Array): void {
+	const m = a_end - a_start;
+	const n = b_end - b_start;
+	if (m * n > MAX_DP_PAIRS) {
+		let i = a_start;
+		for (let j = b_start; j < b_end && i < a_end; j++) {
+			let k = i;
+			while (k < a_end && a[k] !== b[j]) {
+				k++;
+			}
+			if (k < a_end) {
+				b_to_a[j] = k;
+				i = k + 1;
+			}
+		}
+		return;
+	}
+	// lengths[(i * (n + 1)) + j]: LCS length of a[a_start + i ..] and b[b_start + j ..]
+	const lengths = new Int32Array((m + 1) * (n + 1));
+	for (let i = m - 1; i >= 0; i--) {
+		for (let j = n - 1; j >= 0; j--) {
+			lengths[(i * (n + 1)) + j] = a[a_start + i] === b[b_start + j]
+				? lengths[((i + 1) * (n + 1)) + j + 1]! + 1
+				: Math.max(lengths[((i + 1) * (n + 1)) + j]!, lengths[(i * (n + 1)) + j + 1]!);
+		}
+	}
+	let [i, j] = [0, 0];
+	while (i < m && j < n) {
+		if (a[a_start + i] === b[b_start + j]) {
+			b_to_a[b_start + j] = a_start + i;
+			i++;
+			j++;
+		} else if (lengths[((i + 1) * (n + 1)) + j]! >= lengths[(i * (n + 1)) + j + 1]!) {
+			i++;
+		} else {
+			j++;
+		}
+	}
+}
+
+/**
+ * @param text a unit's canonical text
+ * @returns its MinHash signature over pairs of adjacent tokens
+ */
+function signature(text: string): Uint32Array {
+	const slots = new Uint32Array(SIGNATURE_SLOTS).fill(0xffffffff);
+	const tokens = text.match(TOKEN) ?? [];
+	let previous = 0;
+	for (const token of tokens) {
+		let hash = 2166136261;
+		for (let c = 0; c < token.length; c++) {
+			hash = Math.imul(hash ^ token.charCodeAt(c), 16777619);
+		}
+		const pair = Math.imul(previous ^ hash, 0x9e3779b1) >>> 0;
+		previous = hash;
+		for (let s = 0; s < SIGNATURE_SLOTS; s++) {
+			const slot = Math.imul(pair ^ Math.imul(s + 1, 0x85ebca6b), 0xc2b2ae35) >>> 0;
+			if (slot < slots[s]!) {
+				slots[s] = slot;
+			}
+		}
+	}
+	return slots;
+}
+
+/**
+ * @param a a signature
+ * @param b another
+ * @returns the estimated similarity of their texts, from 0 to 1
+ */
+function similarity(a: Uint32Array, b: Uint32Array): number {
+	let equal = 0;
+	for (let s = 0; s < SIGNATURE_SLOTS; s++) {
+		if (a[s] === b[s]) {
+			equal++;
+		}
+	}
+	return equal / SIGNATURE_SLOTS;
+}
+
+/**
+ * Pairs similar items of a gap, in order if the gap is small enough.
+ * @param a_items indices of the gap's old items
+ * @param b_items indices of the gap's new items
+ * @param a_signatures signature of each old item, by index
+ * @param b_signatures signature of each new item, by index
+ * @param b_to_a receives, for each paired new item, its old item
+ */
+function pair_similar(a_items: readonly number[], b_items: readonly number[], a_signatures: readonly Uint32Array[], b_signatures: readonly Uint32Array[], b_to_a: Int32Array): void {
+	const m = a_items.length;
+	const n = b_items.length;
+	if (m === 0 || n === 0) {
+		return;
+	}
+	if (m * n <= MAX_DP_PAIRS) {
+		// score[(i * (n + 1)) + j]: best total similarity of a_items[i ..] with b_items[j ..]
+		const score = new Float64Array((m + 1) * (n + 1));
+		const sim   = new Float64Array(m * n);
+		for (let i = m - 1; i >= 0; i--) {
+			for (let j = n - 1; j >= 0; j--) {
+				const s = similarity(a_signatures[a_items[i]!]!, b_signatures[b_items[j]!]!);
+				sim[(i * n) + j] = s;
+				const take = s >= SIMILAR ? s + score[((i + 1) * (n + 1)) + j + 1]! : -1;
+				score[(i * (n + 1)) + j] = Math.max(take, score[((i + 1) * (n + 1)) + j]!, score[(i * (n + 1)) + j + 1]!);
+			}
+		}
+		let [i, j] = [0, 0];
+		while (i < m && j < n) {
+			const s = sim[(i * n) + j]!;
+			if (s >= SIMILAR && score[(i * (n + 1)) + j] === s + score[((i + 1) * (n + 1)) + j + 1]!) {
+				b_to_a[b_items[j]!] = a_items[i]!;
+				i++;
+				j++;
+			} else if (score[((i + 1) * (n + 1)) + j]! >= score[(i * (n + 1)) + j + 1]!) {
+				i++;
+			} else {
+				j++;
+			}
+		}
+		return;
+	}
+	// Too big to compare every pair: candidates share a band of 4 slots.
+	const bands = new Map<string, number[]>();
+	for (const i of a_items) {
+		const slots = a_signatures[i]!;
+		for (let band = 0; band < SIGNATURE_SLOTS; band += 4) {
+			const key = `${band}:${slots[band]}:${slots[band + 1]}:${slots[band + 2]}:${slots[band + 3]}`;
+			const list = bands.get(key);
+			if (list === undefined) {
+				bands.set(key, [i]);
+			} else {
+				list.push(i);
+			}
+		}
+	}
+	const candidates: [number, number, number][] = [];
+	for (const j of b_items) {
+		const slots = b_signatures[j]!;
+		const seen  = new Set<number>();
+		for (let band = 0; band < SIGNATURE_SLOTS; band += 4) {
+			for (const i of bands.get(`${band}:${slots[band]}:${slots[band + 1]}:${slots[band + 2]}:${slots[band + 3]}`) ?? []) {
+				if (!seen.has(i)) {
+					seen.add(i);
+					const s = similarity(a_signatures[i]!, slots);
+					if (s >= SIMILAR) {
+						candidates.push([s, i, j]);
+					}
+				}
+			}
+		}
+	}
+	candidates.sort((x, y) => y[0] - x[0] || x[1] - y[1] || x[2] - y[2]);
+	const used = new Set<number>();
+	for (const [, i, j] of candidates) {
+		if (!used.has(i) && b_to_a[j] === -1) {
+			used.add(i);
+			b_to_a[j] = i;
+		}
+	}
+}
+
+/**
+ * @param a_keys old keys
+ * @param b_keys new keys
+ * @returns for each new key's index, the old index aligned with it, or -1
+ */
+function align_keys(a_keys: readonly string[], b_keys: readonly string[]): Int32Array {
+	const b_to_a = new Int32Array(b_keys.length).fill(-1);
+	align_equal(a_keys, b_keys, 0, a_keys.length, 0, b_keys.length, b_to_a);
+	return b_to_a;
+}
+
+/**
+ * @param analysis a file's analysis
+ * @param binding a binding of it
+ * @returns its declaration and the code that follows, with every binding
+ * named alike, so that it doesn't depend on any name
+ */
+function snippet(analysis: Analysis, binding: number): string {
+	const { kind, declared_at } = analysis.bindings[binding]!;
+	const end = Math.min(declared_at + SNIPPET_LENGTH, analysis.code.length);
+	return canonical(analysis, declared_at, end, kind).text.replace(INNER_PLACEHOLDERS, OUTER);
+}
+
+/**
+ * Matches the bindings declared in a pair of units that differ.
+ * @param a old analysis
+ * @param b new analysis
+ * @param a_unit index of the old unit
+ * @param b_unit index of the new unit
+ * @param a_units old units in canonical form
+ * @param b_units new units in canonical form
+ * @returns pairs of [old binding, new binding]
+ */
+function match_within(a: Analysis, b: Analysis, a_unit: number, b_unit: number, a_units: CanonicalUnits, b_units: CanonicalUnits): [number, number][] {
+	// First by the declaring scope's canonical text and the binding's place
+	// in it, which holds for the bindings of every scope that didn't change.
+	const scope_keys = (analysis: Analysis, unit: number, list: readonly number[]): string[] => {
+		const cache = new Map<number, { key: string, place: Map<number, number> }>();
+		return list.map((id) => {
+			const scope = analysis.bindings[id]!.scope;
+			let form = cache.get(scope);
+			if (form === undefined) {
+				const range = scope === analysis.top_scope ? analysis.units[unit]! : analysis.scopes[scope]!;
+				const made  = canonical(analysis, range.start, range.end, "");
+				form = { key: digest(made.text), place: new Map(made.bindings.map((binding, k) => [binding, k])) };
+				cache.set(scope, form);
+			}
+			return `${form.key}:${form.place.get(id)}`;
+		});
+	};
+	const a_list = a_units.bindings[a_unit]!;
+	const b_list = b_units.bindings[b_unit]!;
+	const first  = align_keys(scope_keys(a, a_unit, a_list), scope_keys(b, b_unit, b_list));
+	const pairs: [number, number][] = [];
+	const used = new Set<number>();
+	first.forEach((i, j) => {
+		if (i !== -1) {
+			pairs.push([a_list[i]!, b_list[j]!]);
+			used.add(i);
+		}
+	});
+	// Then what's left, by the code following each declaration.
+	const a_rest = a_list.filter((_, i) => !used.has(i));
+	const b_rest = b_list.filter((_, j) => first[j] === -1);
+	align_keys(a_rest.map((id) => snippet(a, id)), b_rest.map((id) => snippet(b, id))).forEach((i, j) => {
+		if (i !== -1) {
+			pairs.push([a_rest[i]!, b_rest[j]!]);
+		}
+	});
+	return pairs;
+}
+
+/**
+ * @param a_text an old unit's canonical text
+ * @param a_outer the binding named by each of its OUTER placeholders
+ * @param b_text the paired new unit's canonical text
+ * @param b_outer the binding named by each of its OUTER placeholders
+ * @returns pairs of [old binding, new binding] named at the same place in
+ * the two units' aligned tokens
+ */
+function reference_pairs(a_text: string, a_outer: readonly number[], b_text: string, b_outer: readonly number[]): [number, number][] {
+	if (a_text === b_text) {
+		return a_outer.map((id, k) => [id, b_outer[k]!]);
+	}
+	const a_tokens = a_text.match(TOKEN) ?? [];
+	const b_tokens = b_text.match(TOKEN) ?? [];
+	const ordinals = (tokens: readonly string[]): Int32Array => {
+		const out = new Int32Array(tokens.length).fill(-1);
+		let k = 0;
+		tokens.forEach((token, t) => {
+			if (token === OUTER) {
+				out[t] = k++;
+			}
+		});
+		return out;
+	};
+	const a_ordinals = ordinals(a_tokens);
+	const b_ordinals = ordinals(b_tokens);
+	const pairs: [number, number][] = [];
+	align_keys(a_tokens, b_tokens).forEach((i, j) => {
+		if (i !== -1 && b_ordinals[j] !== -1) {
+			pairs.push([a_outer[a_ordinals[i]!]!, b_outer[b_ordinals[j]!]!]);
+		}
+	});
+	return pairs;
+}
+
+/**
+ * @param a_units old units in canonical form
+ * @param b_units new units in canonical form
+ * @returns for each new unit, the old unit it continues, or -1
+ */
+function pair_units(a_units: CanonicalUnits, b_units: CanonicalUnits): Int32Array {
+	const unit_to_a = align_keys(a_units.keys, b_units.keys);
+	// Units aligned in order, which bound the gaps paired by similarity below.
+	const in_order = unit_to_a.slice();
+
+	// Code that moved keeps its key; pair what's left of each key in order.
+	const a_matched = new Set(unit_to_a);
+	const a_left = new Map<string, number[]>();
+	a_units.keys.forEach((key, i) => {
+		if (!a_matched.has(i)) {
+			a_left.set(key, [...a_left.get(key) ?? [], i]);
+		}
+	});
+	unit_to_a.forEach((i, j) => {
+		if (i === -1) {
+			const left = a_left.get(b_units.keys[j]!);
+			if (left !== undefined && left.length > 0) {
+				unit_to_a[j] = left.shift()!;
+				a_matched.add(unit_to_a[j]);
+			}
+		}
+	});
+
+	// Pair the remaining units of each gap between aligned units by similarity.
+	const a_signatures: Uint32Array[] = [];
+	const b_signatures: Uint32Array[] = [];
+	const gap_a: number[] = [];
+	const gap_b: number[] = [];
+	let a_next = 0;
+	const flush = (a_end: number) => {
+		for (let i = a_next; i < a_end; i++) {
+			if (!a_matched.has(i)) {
+				a_signatures[i] = signature(a_units.texts[i]!);
+				gap_a.push(i);
+			}
+		}
+		for (const j of gap_b) {
+			b_signatures[j] = signature(b_units.texts[j]!);
+		}
+		pair_similar(gap_a, gap_b, a_signatures, b_signatures, unit_to_a);
+		gap_a.length = 0;
+		gap_b.length = 0;
+	};
+	for (let j = 0; j < unit_to_a.length; j++) {
+		if (in_order[j] !== -1) {
+			flush(in_order[j]!);
+			a_next = in_order[j]! + 1;
+		} else if (unit_to_a[j] === -1) {
+			gap_b.push(j);
+		}
+	}
+	flush(a_units.keys.length);
+	return unit_to_a;
+}
+
+/** A file's analysis, with its units in canonical form. */
+export interface Prepared {
+	analysis: Analysis;
+	units: CanonicalUnits;
+}
+
+/**
+ * @param analysis a file's analysis
+ * @returns it, prepared for matching
+ */
+export function prepare(analysis: Analysis): Prepared {
+	return { analysis, units: canonical_units(analysis) };
+}
+
+/**
+ * @param prepared a file, prepared for matching
+ * @returns for each binding, a key that depends only on the code of the unit
+ * declaring it and the binding's place in that unit, not on any name
+ */
+export function binding_keys(prepared: Prepared): string[] {
+	const keys = Array.from({ length: prepared.analysis.bindings.length }, () => "");
+	prepared.units.bindings.forEach((list, u) => {
+		list.forEach((id, k) => {
+			keys[id] = `${prepared.units.keys[u]}:${k}`;
+		});
+	});
+	A(!keys.includes(""), "a binding is declared in no unit");
+	return keys;
+}
+
+/**
+ * @param a_prepared the old version of a file
+ * @param b_prepared the new version
+ * @returns for each binding of b, the binding of a that it continues, or -1;
+ * and statistics
+ */
+export function match_bindings(a_prepared: Prepared, b_prepared: Prepared): { b_to_a: Int32Array, stats: MatchStats } {
+	const { analysis: a, units: a_units } = a_prepared;
+	const { analysis: b, units: b_units } = b_prepared;
+	const unit_to_a = pair_units(a_units, b_units);
+
+	const b_to_a = new Int32Array(b.bindings.length).fill(-1);
+	// For each new top-level binding, the evidence for each old one.
+	const evidence = new Map<number, Map<number, number>>();
+	const add_evidence = (a_id: number, b_id: number, weight: number) => {
+		const for_b = evidence.get(b_id) ?? new Map<number, number>();
+		evidence.set(b_id, for_b);
+		for_b.set(a_id, (for_b.get(a_id) ?? 0) + weight);
+	};
+	let identical = 0;
+	unit_to_a.forEach((i, j) => {
+		if (i === -1) {
+			return;
+		}
+		const same = a_units.texts[i] === b_units.texts[j];
+		const declared: [number, number][] = same
+			? b_units.bindings[j]!.map((id, k) => [a_units.bindings[i]![k]!, id])
+			: match_within(a, b, i, j, a_units, b_units);
+		const weight = !same ? WEIGHT_SIMILAR : a_units.texts[i]!.length < SHORT_UNIT ? WEIGHT_SHORT : WEIGHT_IDENTICAL;
+		identical += same ? 1 : 0;
+		for (const [a_id, b_id] of declared) {
+			if (b.bindings[b_id]!.scope === b.top_scope) {
+				add_evidence(a_id, b_id, weight);
+			} else {
+				b_to_a[b_id] = a_id;
+			}
+		}
+		for (const [a_id, b_id] of reference_pairs(a_units.texts[i]!, a_units.outer[i]!, b_units.texts[j]!, b_units.outer[j]!)) {
+			add_evidence(a_id, b_id, WEIGHT_REFERENCE);
+		}
+	});
+
+	// Each top-level binding continues the old one with the most evidence
+	// that no binding with more evidence continues.
+	const candidates: [number, number, number][] = [];
+	for (const [b_id, for_b] of evidence) {
+		for (const [a_id, weight] of for_b) {
+			candidates.push([weight, a_id, b_id]);
+		}
+	}
+	candidates.sort((x, y) => y[0] - x[0] || x[2] - y[2] || x[1] - y[1]);
+	const a_taken = new Set<number>();
+	for (const [, a_id, b_id] of candidates) {
+		if (b_to_a[b_id] === -1 && !a_taken.has(a_id)) {
+			b_to_a[b_id] = a_id;
+			a_taken.add(a_id);
+		}
+	}
+	A.eq(new Set([...b_to_a].filter((i) => i !== -1)).size, b_to_a.filter((i) => i !== -1).length, "two bindings continue one");
+	return {
+		b_to_a,
+		stats: {
+			units:            b.units.length,
+			units_identical:  identical,
+			units_similar:    unit_to_a.filter((i) => i !== -1).length - identical,
+			bindings:         b.bindings.length,
+			bindings_matched: b_to_a.filter((i) => i !== -1).length,
+		},
+	};
+}
