@@ -172,7 +172,8 @@ export function unit_index(units: readonly Unit[], position: number): number {
  */
 export function unit_at(units: readonly Unit[], position: number): number {
 	const index = unit_index(units, position);
-	A(index < units.length && units[index]!.start <= position, () => `offset ${position} is in no unit`);
+	A.lt(index, units.length, () => `offset ${position} is past the last unit`);
+	A.lte(units[index]!.start, position, () => `offset ${position} is between units`);
 	return index;
 }
 
