@@ -1,9 +1,10 @@
 // Builds a self-contained HTML page for judging whether bigger `claude`
 // binaries are slower: binary size and the medians of five benchmark
-// metrics over time, from data/speed_runs.jsonl (see measure_speed.ts). All
-// series share one axis by being indexed to the first version that the
-// selected way of running sessions measured (= 100). Below the chart, a
-// table shows how each metric changed at the largest size steps.
+// metrics over time, from data/speed_runs.jsonl (see measure_speed.ts); TUI
+// sessions leave out the two wall times. All series share one axis by being
+// indexed to the first version that the selected way of running sessions
+// measured (= 100). Below the chart, a table shows how each metric changed
+// at the largest size steps.
 
 import { readFile, writeFile } from "node:fs/promises";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
@@ -25,13 +26,29 @@ const SERIES = [
 	{ key: "peak_rss",     label: "peak memory",       unit: "MB", scale: 1e-6, digits: 0, slot: 7 },
 ] as const;
 
+type SeriesKey = typeof SERIES[number]["key"];
+
+/** A way the sessions were run. */
+interface Variant {
+	/** variant_of() of its runs */
+	key: string;
+	label: string;
+	/** Series that its runs do not measure meaningfully. */
+	omits: readonly SeriesKey[];
+}
+
+// A TUI's startup lasts as long as whatever animation the version plays
+// (a 3 s one in 2.1.78-2.1.92, a logo from 2.1.246 on), and most of a TUI
+// session's wall time is the harness waiting for the output to go quiet.
+const TUI_OMITS: readonly SeriesKey[] = ["session_ms", "startup_ms"];
+
 /** Ways the sessions were run, in selector order. */
-const VARIANTS = [
-	{ key: "headless warm", label: "headless (stream-json), binary in page cache" },
-	{ key: "tui warm",      label: "interactive TUI, binary in page cache" },
-	{ key: "headless cold", label: "headless (stream-json), binary evicted from page cache" },
-	{ key: "tui cold",      label: "interactive TUI, binary evicted from page cache" },
-] as const;
+const VARIANTS: readonly Variant[] = [
+	{ key: "headless warm", label: "headless (stream-json), binary in page cache",           omits: [] },
+	{ key: "tui warm",      label: "interactive TUI, binary in page cache",                  omits: TUI_OMITS },
+	{ key: "headless cold", label: "headless (stream-json), binary evicted from page cache", omits: [] },
+	{ key: "tui cold",      label: "interactive TUI, binary evicted from page cache",        omits: TUI_OMITS },
+];
 
 /** Rows in the table of size steps. */
 const STEP_COUNT = 10;
@@ -67,8 +84,11 @@ interface ChartData {
 	slots: number[];
 	/** Labels of the variants with data, in selector order. */
 	variants: string[];
+	/** [variant][series]: whether the variant measures the series. */
+	measures: boolean[][];
 	/** [variant][series][version]: median over repetitions, in the series'
-	 * unit; null where a version has no runs of the variant. */
+	 * unit; null where a version has no runs of the variant, and throughout
+	 * a series that the variant does not measure. */
 	values: (number | null)[][][];
 	/** [variant][version]: number of repetitions. */
 	reps: number[][];
@@ -129,9 +149,10 @@ function build_chart_data(rows: RunRow[]): ChartData {
 		digits:     SERIES.map((s) => s.digits),
 		slots:      SERIES.map((s) => s.slot),
 		variants:   present.map((variant) => variant.label),
+		measures:   present.map((variant) => SERIES.map((s) => !variant.omits.includes(s.key))),
 		values:     present.map((variant) => SERIES.map((s) => ordered.map(([version]) => {
 			const of_version = runs_of(variant.key, version);
-			return of_version.length === 0 ? null : median(of_version.map((run) => run[s.key])) * s.scale;
+			return of_version.length === 0 || variant.omits.includes(s.key) ? null : median(of_version.map((run) => run[s.key])) * s.scale;
 		}))),
 		reps:       present.map((variant) => ordered.map(([version]) => runs_of(variant.key, version).length)),
 	};
@@ -227,7 +248,21 @@ function make_plot(shown) {
 			setCursor: [place_tooltip],
 		},
 	};
-	return new uPlot(opts, [DATA.timestamps, ...indexed()], chart_el);
+	const u = new uPlot(opts, [DATA.timestamps, ...indexed()], chart_el);
+	// The legend lists only the series that the variant measures.
+	const rows = u.root.querySelectorAll(".u-legend .u-series");
+	for (const [s, measured] of DATA.measures[Number(variant_el.value)].entries()) {
+		rows[s].style.display = measured ? "" : "none";
+	}
+	return u;
+}
+
+/**
+ * @param v index of a variant
+ * @returns indexes of the series, other than binary size, that it measures
+ */
+function metrics_of(v) {
+	return DATA.labels.map((_, s) => s).filter((s) => s > 0 && DATA.measures[v][s]);
 }
 
 /**
@@ -247,7 +282,7 @@ function build_tooltip(u, idx) {
 	const table = document.createElement("table");
 	const index = u.data.slice(1);
 	for (let s = 0; s < DATA.labels.length; s++) {
-		if (!u.series[s + 1].show || reps === 0) {
+		if (!u.series[s + 1].show || reps === 0 || !DATA.measures[variant][s]) {
 			continue;
 		}
 		const row = table.insertRow();
@@ -271,19 +306,21 @@ function build_tooltip(u, idx) {
 
 /** Fill the table of the largest size steps for the selected variant. */
 function render_notes() {
-	const values = DATA.values[Number(variant_el.value)];
-	const idx    = measured();
+	const variant = Number(variant_el.value);
+	const values  = DATA.values[variant];
+	const metrics = metrics_of(variant);
+	const idx     = measured();
 	const steps  = idx.slice(1)
 		.map((b, k) => ({ a: idx[k], b, delta: Math.round(values[0][b] - values[0][idx[k]]) }))
 		.filter((step) => step.delta !== 0)
 		.sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta))
 		.slice(0, ${STEP_COUNT});
-	document.getElementById("steps-intro").textContent = "The " + steps.length + " largest changes in binary size between consecutive versions measured this way, and how each median changed at the same step. If size itself cost speed or memory, these steps should show it.";
+	document.getElementById("steps-intro").textContent = "The " + steps.length + " largest changes in binary size between consecutive versions measured this way, and how each median changed at the same step. Each step also changes the code, so no one step separates the effect of size from that of the code; but if size itself cost much speed or memory, the steps would show it consistently.";
 
 	const table = document.getElementById("steps");
 	table.replaceChildren();
 	const head = table.createTHead().insertRow();
-	for (const title of ["From", "To", "size change", ...DATA.labels.slice(1).map((label) => label + " change")]) {
+	for (const title of ["From", "To", "size change", ...metrics.map((s) => DATA.labels[s] + " change")]) {
 		const th = document.createElement("th");
 		th.textContent = title;
 		head.appendChild(th);
@@ -294,7 +331,7 @@ function render_notes() {
 		row.insertCell().textContent = DATA.versions[a];
 		row.insertCell().textContent = DATA.versions[b];
 		row.insertCell().textContent = (delta > 0 ? "+" : "\\u2212") + Math.abs(delta) + " " + DATA.units[0];
-		for (let s = 1; s < DATA.labels.length; s++) {
+		for (const s of metrics) {
 			row.insertCell().textContent = fmt_change(values[s][a], values[s][b]);
 		}
 	}
@@ -311,12 +348,12 @@ const TABLE_JS = `
 		th.rowSpan     = 2;
 		top.appendChild(th);
 	}
-	for (const label of DATA.variants) {
+	for (const [v, label] of DATA.variants.entries()) {
 		const th = document.createElement("th");
 		th.textContent = label;
-		th.colSpan     = DATA.labels.length - 1;
+		th.colSpan     = metrics_of(v).length;
 		top.appendChild(th);
-		for (let s = 1; s < DATA.labels.length; s++) {
+		for (const s of metrics_of(v)) {
 			const sub_th = document.createElement("th");
 			sub_th.textContent     = DATA.labels[s] + " (" + DATA.units[s] + ")";
 			sub_th.style.textAlign = "right";
@@ -331,7 +368,7 @@ const TABLE_JS = `
 		const size = DATA.values.map((values) => values[0][idx]).find((value) => value !== null);
 		row.insertCell().textContent = size.toFixed(DATA.digits[0]);
 		for (let v = 0; v < DATA.variants.length; v++) {
-			for (let s = 1; s < DATA.labels.length; s++) {
+			for (const s of metrics_of(v)) {
 				const value = DATA.values[v][s][idx];
 				row.insertCell().textContent = value === null ? "\\u2014" : value.toFixed(DATA.digits[s]);
 			}
@@ -356,8 +393,8 @@ async function main(): Promise<void> {
 	const data = build_chart_data(clean);
 	const page = await render_chart_page({
 		title:         "Is a bigger claude slower?",
-		subtitle_html: `Each linux-x64 binary runs the same scripted coding session (9 turns of shell commands, file reads, edits, writes, three subagents, and long streamed Markdown answers) against a local stand-in for the API that answers without delay, so that the numbers measure the binary rather than the API. Lines are medians, indexed to the first version measured. <label>Sessions: <select id="variant"></select></label>`,
-		footer_html:   "Generated by src/build_speed_chart.ts from data/speed_runs.jsonl, written by src/measure_speed.ts; all runs of one kind come from one host. Instructions (user-space, in billions) and CPU time are counted by <code>perf stat</code> over the binary and every process it starts (shells, git, ripgrep), through its exit; memory is the binary's own peak resident set once the last turn is done. Startup ends at the first scripted request (headless) or at the TUI's last output before a second of quiet (TUI, including any logo animation). TUI wall times include the harness's waits for quiet output.",
+		subtitle_html: `Each linux-x64 binary runs the same scripted coding session (9 turns of shell commands, file reads, edits, writes, three subagents, and long streamed Markdown answers) against a local stand-in for the API, so that the numbers measure the binary rather than the API. The stand-in replies at once; in TUI sessions, it pauses 2 ms between the streamed pieces of a reply, so that the TUI draws the reply as it arrives. Lines are medians, indexed to the first version measured. <label>Sessions: <select id="variant"></select></label>`,
+		footer_html:   `Generated by src/build_speed_chart.ts from data/speed_runs.jsonl, written by src/measure_speed.ts; all runs of one kind come from one host. Instructions (user-space, in billions) and CPU time are counted by <code>perf stat</code> over the binary and every process it starts (shells, git, ripgrep), through its exit; memory is the binary's own peak resident set once the last turn is done. Startup ends at the first scripted request. TUI sessions have no wall times here: a TUI's startup lasts as long as whatever animation the version plays (a 3 s one in 2.1.78\u20132.1.92, a logo from 2.1.246 on), and most of a TUI session's wall time is the harness waiting for the output to go quiet.`,
 		notes_html:    `<h2>Where the size jumped</h2>
 <p class="subtitle" id="steps-intro"></p>
 <div class="table-view"><div class="table-scroll"><table id="steps"></table></div></div>`,
