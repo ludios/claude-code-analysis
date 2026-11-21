@@ -73,7 +73,7 @@ export class HistoryWriter {
 		const { stdout } = await exec_file("git", ["-C", dir, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags"]);
 		const stale = stdout.split("\n").filter((tag) => tag !== "" && !keep.has(tag));
 		if (stale.length > 0) {
-			log.info(`${dir}: deleting tags of snapshots no longer in the history: ${stale.join(", ")}`);
+			log.info(`${dir}: deleting the tags of ${stale.length} snapshots no longer in the history: ${stale.slice(0, 5).join(", ")}${stale.length > 5 ? ", ..." : ""}`);
 			await exec_file("git", ["-C", dir, "tag", "--delete", ...stale]);
 		}
 		return new HistoryWriter(dir, identity);
