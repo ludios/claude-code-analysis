@@ -18,7 +18,8 @@ const exec_file = promisify(execFile);
 
 /** Rounds of the explore, edit, and delegate turns. */
 const ROUNDS = 3;
-/** Modules in the generated project; each round reads and edits its own. */
+/** Normal modules in the generated project (each round reads and edits
+ * its own three); each round also reads one large module of its own. */
 const MODULE_COUNT = 3 * ROUNDS;
 /** Functions in a normal module (~8 KB) and in a large one (~50 KB). */
 const MODULE_FUNCTIONS = 25;
@@ -63,7 +64,7 @@ interface ContentBlock {
 export interface MessagesBody {
 	model: string;
 	stream?: boolean;
-	tools?: { name: string }[];
+	tools?: { name: string, defer_loading?: boolean }[];
 	messages: { role: string, content: string | ContentBlock[] }[];
 }
 
@@ -192,10 +193,23 @@ export async function write_project(cwd: string): Promise<void> {
 	}
 	await writeFile(join(cwd, "README.md"), markdown_answer(1, 3000));
 	await writeFile(join(cwd, "CLAUDE.md"), "# Conventions\n\n- Use tabs to indent.\n- Keep functions small and documented.\n- Run `wc -l` after writing a file.\n");
-	const git = ["-c", "user.name=bench", "-c", "user.email=bench@example.invalid", "-c", "init.defaultBranch=main"];
-	await exec_file("git", [...git, "init", "-q"], { cwd });
-	await exec_file("git", [...git, "add", "-A"], { cwd });
-	await exec_file("git", [...git, "commit", "-q", "-m", "Initial commit"], { cwd });
+	// Git runs without the user's configuration (hooks, signing, templates),
+	// and with fixed identities and dates.
+	const env = {
+		PATH:                process.env["PATH"] ?? "/usr/bin:/bin",
+		HOME:                cwd,
+		GIT_CONFIG_GLOBAL:   "/dev/null",
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_AUTHOR_NAME:     "bench",
+		GIT_AUTHOR_EMAIL:    "bench@example.invalid",
+		GIT_AUTHOR_DATE:     "2026-01-01T00:00:00Z",
+		GIT_COMMITTER_NAME:  "bench",
+		GIT_COMMITTER_EMAIL: "bench@example.invalid",
+		GIT_COMMITTER_DATE:  "2026-01-01T00:00:00Z",
+	};
+	await exec_file("git", ["-c", "init.defaultBranch=main", "init", "-q"], { cwd, env });
+	await exec_file("git", ["add", "-A"], { cwd, env });
+	await exec_file("git", ["commit", "-q", "-m", "Initial commit"], { cwd, env });
 }
 
 /**
@@ -330,10 +344,8 @@ function message_events(message_id: string, model: string, text: string | undefi
 
 /** Counts of what the model was asked, for one session. */
 export interface ModelStats {
-	/** Requests answered with a step of the script. */
+	/** Requests answered with a step of the script, counting any answered again. */
 	scripted: number;
-	/** Scripted requests answered before (duplicates). */
-	repeated: number;
 	/** Requests answered with a ToolSearch call, to load the tools a step
 	 * needs; versions that defer tools offer only ToolSearch at first. */
 	tool_searches: number;
@@ -353,7 +365,7 @@ export interface ModelStats {
 export class ScriptedModel {
 	readonly turns: Script[];
 	readonly subagents: Script[];
-	readonly stats: ModelStats = { scripted: 0, repeated: 0, tool_searches: 0, side: 0, tool_errors: 0 };
+	readonly stats: ModelStats = { scripted: 0, tool_searches: 0, side: 0, tool_errors: 0 };
 	/** Per turn: resolved with the performance.now() time of the request
 	 * for the turn's first step. */
 	readonly turn_started: PromiseWithResolvers<number>[];
@@ -364,6 +376,8 @@ export class ScriptedModel {
 	 * versions run subagents in the background, past the end of their turn. */
 	readonly all_answered = Promise.withResolvers<void>();
 	readonly #answered = new Set<string>();
+	/** Turns whose last step has been answered. */
+	readonly #ended = new Set<number>();
 	readonly #step_count: number;
 	readonly #on_error: (message: string) => void;
 
@@ -418,10 +432,21 @@ export class ScriptedModel {
 		if (searched || (step === 0 && tail.length === 0)) {
 			return { kind, index, step, searched };
 		}
-		if (step > 0 && this.#results_in(last!, (id) => id.match(call_id)?.[1] === String(step - 1)).length > 0) {
-			return { kind, index, step, searched };
+		const results = step === 0 ? 0 : this.#results_in(last!, (id) => id.match(call_id)?.[1] === String(step - 1)).length;
+		if (results === 0) {
+			return undefined;
 		}
-		return undefined;
+		const calls = (kind === "t" ? this.turns : this.subagents)[index]?.steps[step - 1]?.calls.length;
+		A.eq(results, calls, () => `${kind}${index}_${step}: results for ${results} of the previous step's ${calls} tool calls`);
+		return { kind, index, step, searched };
+	}
+
+	/**
+	 * @param index a turn
+	 * @returns whether the turn's last step has been answered
+	 */
+	has_ended(index: number): boolean {
+		return this.#ended.has(index);
 	}
 
 	/**
@@ -462,29 +487,35 @@ export class ScriptedModel {
 		}
 
 		const { text, calls } = script.steps[step]!;
-		const offered = new Set((body.tools ?? []).map((tool) => tool.name));
-		const missing = calls.filter((call) => TOOL_NAMES[call.kind].every((name) => !offered.has(name)));
+		// Deferred tools are named in the tools array (with defer_loading) or
+		// only in the messages, and are callable once a ToolSearch result in
+		// the conversation has loaded them.
+		const tools    = body.tools ?? [];
+		const searches = JSON.stringify(body.messages.flatMap((message) => typeof message.content === "string" ? [] : message.content.filter((block) => block.type === "tool_result" && block.tool_use_id?.endsWith("_search") === true)));
+		const offered  = new Set(tools.filter((tool) => tool.defer_loading !== true || searches.includes(`"${tool.name}"`)).map((tool) => tool.name));
+		const deferred = new Set(tools.filter((tool) => !offered.has(tool.name)).map((tool) => tool.name));
+		const missing  = calls.filter((call) => TOOL_NAMES[call.kind].every((name) => !offered.has(name)));
 		if (missing.length > 0) {
 			const kinds = missing.map((call) => call.kind).join(", ");
 			A(!searched, () => `${key}: the request still offers no tool for ${kinds} after ToolSearch`);
 			A(offered.has("ToolSearch"), () => `${key}: the request offers neither ToolSearch nor a tool for ${kinds}`);
-			// Select the name that the request's listing of deferred tools uses.
 			const listing = JSON.stringify(body.messages);
-			const names   = [...new Set(missing.map((call) => TOOL_NAMES[call.kind].find((name) => listing.includes(name)) ?? TOOL_NAMES[call.kind][0]!))];
+			const name_of = (call: ToolCall) => TOOL_NAMES[call.kind].find((name) => deferred.has(name))
+				?? TOOL_NAMES[call.kind].find((name) => listing.includes(name))
+				?? TOOL_NAMES[call.kind][0]!;
+			const names = [...new Set(missing.map(name_of))];
 			this.stats.tool_searches++;
 			const search = { id: `${prefix}_search`, name: "ToolSearch", input: { query: `select:${names.join(",")}`, max_results: names.length } };
 			return { events: message_events(`msg_${prefix}_search`, body.model, undefined, [search]), position };
 		}
 
-		if (this.#answered.has(key)) {
-			this.stats.repeated++;
-		}
 		this.#answered.add(key);
 		this.stats.scripted++;
 		if (this.#answered.size === this.#step_count) {
 			this.all_answered.resolve();
 		}
 		if (kind === "t" && step === script.steps.length - 1) {
+			this.#ended.add(index);
 			this.turn_ended[index]!.resolve(performance.now());
 		}
 		const named = calls.map((call, n) => ({ id: `${prefix}_${n}`, name: TOOL_NAMES[call.kind].find((name) => offered.has(name))!, input: call.input }));
