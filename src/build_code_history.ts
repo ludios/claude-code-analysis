@@ -18,7 +18,9 @@
 // from the bundler's exports or from data/code_names.jsonl (written by
 // name_code_history.ts); the third renames each version, keeping each
 // identity's name from the version before unless a clash forces a change,
-// and commits it.
+// and commits it. An identity's name from data/code_names.jsonl is the one
+// for its first version that has one, so that naming a newer version
+// renames nothing that has a name already.
 
 import { availableParallelism, totalmem } from "node:os";
 import { Worker } from "node:worker_threads";
@@ -66,8 +68,11 @@ interface Identities {
 	top_level: boolean[];
 	/** For each identity, the name it is first exported as, if any. */
 	export_names: (string | undefined)[];
-	/** For each identity, its binding's key (see binding_keys) where it last appears. */
-	keys: string[];
+	/** For each identity, the name Claude gave its binding where it first
+	 * appears with a name from Claude, if anywhere. The first such name stays
+	 * as later versions are named, so that the name of a binding whose code
+	 * changes doesn't change with it. */
+	given_names: (string | undefined)[];
 	/** For each identity, its name. */
 	names: string[];
 }
@@ -152,13 +157,14 @@ function prefetching<T>(versions: readonly Version[], start: (version: Version) 
 /**
  * The first pass: matches each version of each bundle to its version before.
  * @param versions every version, oldest first
+ * @param given names Claude gave, by binding key
  * @param pool workers
  * @returns for each bundle path, what the pass learned
  */
-async function assign_identities(versions: readonly Version[], pool: WorkerPool): Promise<Map<string, Identities>> {
+async function assign_identities(versions: readonly Version[], given: ReadonlyMap<string, string>, pool: WorkerPool): Promise<Map<string, Identities>> {
 	const result = new Map<string, Identities>();
 	for (const path of BUNDLES.keys()) {
-		result.set(path, { per_version: [], kinds: [], top_level: [], export_names: [], keys: [], names: [] });
+		result.set(path, { per_version: [], kinds: [], top_level: [], export_names: [], given_names: [], names: [] });
 	}
 	const previous = new Map<string, { prepared: Prepared, identities: Int32Array }>();
 	const next = prefetching(versions, async (version) => {
@@ -186,10 +192,10 @@ async function assign_identities(versions: readonly Version[], pool: WorkerPool)
 					table.kinds.push(binding.kind);
 					table.top_level.push(binding.scope === analysis.top_scope);
 					table.export_names.push(undefined);
-					table.keys.push("");
+					table.given_names.push(undefined);
 				}
 				identities[id] = identity;
-				table.keys[identity] = keys[id]!;
+				table.given_names[identity] ??= given.get(keys[id]!);
 				const exported = analysis.export_names.get(id);
 				if (table.export_names[identity] === undefined && exported !== undefined && is_usable_name(exported)) {
 					table.export_names[identity] = exported;
@@ -210,14 +216,13 @@ async function assign_identities(versions: readonly Version[], pool: WorkerPool)
 
 /**
  * The second pass: names each identity, by the name it is exported as, else
- * the name Claude gave its binding where it last appears, else a placeholder.
+ * the name Claude gave it, else a placeholder.
  * @param table one bundle path's identities
- * @param given names Claude gave, by binding key
  */
-function name_identities(table: Identities, given: ReadonlyMap<string, string>): void {
+function name_identities(table: Identities): void {
 	table.names = table.kinds.map((kind, identity) =>
 		table.export_names[identity]
-		?? given.get(table.keys[identity]!)
+		?? table.given_names[identity]
 		?? (table.top_level[identity] ? `${PLACEHOLDERS[kind]}_${identity}` : PLACEHOLDERS[kind]));
 }
 
@@ -297,11 +302,10 @@ async function main(): Promise<void> {
 	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers`);
 	const pool = new WorkerPool(workers);
 	try {
-		const tables = await assign_identities(versions, pool);
-		const given  = await load_names();
+		const tables = await assign_identities(versions, await load_names(), pool);
 		for (const [path, table] of tables) {
-			name_identities(table, given);
-			const named = table.keys.filter((key, identity) => table.export_names[identity] !== undefined || given.has(key)).length;
+			name_identities(table);
+			const named = table.kinds.filter((_, identity) => table.export_names[identity] !== undefined || table.given_names[identity] !== undefined).length;
 			log.info(`${path}: ${table.kinds.length} identities, ${named} of them named`);
 		}
 		await commit_versions(versions, tables, pool);
