@@ -769,6 +769,9 @@ async function main(): Promise<void> {
 	// so that drifts in machine load do not line up with versions.
 	const pending = Array.from({ length: reps }, (_, rep) => shuffled(rows.filter((row) => !done.has(key(row.version, rep)))).map((row) => ({ row, rep }))).flat();
 	log.info(`running ${pending.length} ${values.cold ? "cold" : "warm"} ${mode} sessions over ${rows.length} versions, ${jobs} at a time`);
+	if (pending.length === 0) {
+		return;
+	}
 
 	// Extracting first keeps the writes of new binaries out of the sessions.
 	await link_loader();
