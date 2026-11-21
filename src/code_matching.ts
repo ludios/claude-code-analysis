@@ -14,7 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { A } from "ayy";
-import type { Analysis } from "./deminify.ts";
+import type { Analysis, Unit } from "./deminify.ts";
 
 /** Placeholder for a binding declared outside the canonicalized code: a
  * private-use character, which minified code leaves out (or escapes). */
@@ -24,12 +24,15 @@ const OUTER = "\uE000";
 const INNER = "\uE001";
 /** Every INNER placeholder. */
 const INNER_PLACEHOLDERS = /\uE001\d+/g;
+/** The placeholders' characters, where the code itself has them: in strings. */
+const PLACEHOLDER_CHARACTERS = /[\uE000\uE001]/g;
 /** Tokens of canonical text, for similarity and for aligning references. */
 const TOKEN = /\uE000|\uE001\d+|[\w$]+|"(?:[^"\\]|\\.)*"|\S/g;
 /** Units that canonicalize to a text shorter than this (e.g. `var x`) are
  * told apart by where they are first used. */
 const SHORT_UNIT = 40;
-/** How much code after a declaration identifies it, when its scope changed. */
+/** How much code after a declaration identifies it, when its scope changed,
+ * in characters of canonical text. */
 const SNIPPET_LENGTH = 60;
 /** Number of MinHash slots in a unit's similarity signature. */
 const SIGNATURE_SLOTS = 64;
@@ -120,10 +123,10 @@ function canonical(analysis: Analysis, start: number, end: number, prefix: strin
 		} else {
 			outer.push(id);
 		}
-		parts.push(code.slice(at, position), shorthand_starts.has(position) ? `${binding.name}:${placeholder}` : placeholder);
+		parts.push(code.slice(at, position).replace(PLACEHOLDER_CHARACTERS, "\uFFFD"), shorthand_starts.has(position) ? `${binding.name}:${placeholder}` : placeholder);
 		at = position + binding.name.length;
 	}
-	parts.push(code.slice(at, end));
+	parts.push(code.slice(at, end).replace(PLACEHOLDER_CHARACTERS, "\uFFFD"));
 	return { text: parts.join(""), bindings: [...local.keys()], outer };
 }
 
@@ -139,12 +142,11 @@ export interface CanonicalUnits {
 }
 
 /**
- * @param analysis a file's analysis
- * @param position an offset inside one of its units
+ * @param units a file's units
+ * @param position an offset inside one of them
  * @returns the index of that unit
  */
-function unit_at(analysis: Analysis, position: number): number {
-	const units = analysis.units;
+export function unit_at(units: readonly Unit[], position: number): number {
 	let low = 0;
 	let high = units.length;
 	while (low < high) {
@@ -179,7 +181,7 @@ function canonical_units(analysis: Analysis): CanonicalUnits {
 		if (use === undefined) {
 			return;
 		}
-		const using = unit_at(analysis, use);
+		const using = unit_at(analysis.units, use);
 		const index = first_occurrence(analysis, use) - first_occurrence(analysis, analysis.units[using]!.start);
 		keys[u] = digest(`${texts[u]}\0${keys[using]}\0${index}`);
 	});
@@ -472,8 +474,10 @@ function align_keys(a_keys: readonly string[], b_keys: readonly string[]): Int32
  */
 function snippet(analysis: Analysis, binding: number): string {
 	const { kind, declared_at } = analysis.bindings[binding]!;
-	const end = Math.min(declared_at + SNIPPET_LENGTH, analysis.code.length);
-	return canonical(analysis, declared_at, end, kind).text.replace(INNER_PLACEHOLDERS, OUTER);
+	// Enough source for the canonical text's SNIPPET_LENGTH, unless names are long
+	const end = Math.min(declared_at + (4 * SNIPPET_LENGTH), analysis.code.length);
+	const text = canonical(analysis, declared_at, end, kind).text.replace(INNER_PLACEHOLDERS, OUTER);
+	return text.slice(0, kind.length + 1 + SNIPPET_LENGTH);
 }
 
 /**
@@ -637,7 +641,8 @@ export function prepare(analysis: Analysis): Prepared {
 /**
  * @param prepared a file, prepared for matching
  * @returns for each binding, a key that depends only on the code of the unit
- * declaring it and the binding's place in that unit, not on any name
+ * declaring it, the binding's place in that unit, and, for a unit as short
+ * as `var x`, where the binding is first used; not on any name
  */
 export function binding_keys(prepared: Prepared): string[] {
 	const keys = Array.from({ length: prepared.analysis.bindings.length }, () => "");
@@ -701,7 +706,8 @@ export function match_bindings(a_prepared: Prepared, b_prepared: Prepared): { b_
 		}
 	}
 	candidates.sort((x, y) => y[0] - x[0] || x[2] - y[2] || x[1] - y[1]);
-	const a_taken = new Set<number>();
+	// Old bindings that new local bindings continue are taken already.
+	const a_taken = new Set([...b_to_a].filter((a_id) => a_id !== -1));
 	for (const [, a_id, b_id] of candidates) {
 		if (b_to_a[b_id] === -1 && !a_taken.has(a_id)) {
 			b_to_a[b_id] = a_id;
