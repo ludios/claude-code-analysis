@@ -22,7 +22,7 @@ import { A } from "ayy";
 import { append_names, load_names } from "./code_names.ts";
 import { binding_keys, prepare } from "./code_matching.ts";
 import { analyze, format_code, is_usable_name, parse, rename, resolve_names } from "./deminify.ts";
-import type { Analysis, SourceType } from "./deminify.ts";
+import type { Analysis, SourceType, Unit } from "./deminify.ts";
 import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
 
 const MODEL  = "claude-sonnet-5-5";
@@ -102,14 +102,40 @@ function system_prompt(description: string): string {
 
 /**
  * @param text formatted code
+ * @param units the text's units
+ * @param position an offset in the text
+ * @returns [start, end] of the lines of the unit holding that offset
+ */
+function unit_lines(text: string, units: readonly Unit[], position: number): [number, number] {
+	let low = 0;
+	let high = units.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (units[mid]!.end <= position) {
+			low = mid + 1;
+		} else {
+			high = mid;
+		}
+	}
+	const unit = units[low]!;
+	A(unit.start <= position, () => `offset ${position} is in no unit`);
+	const end = text.indexOf("\n", unit.end);
+	return [text.lastIndexOf("\n", unit.start) + 1, end === -1 ? text.length : end + 1];
+}
+
+/**
+ * @param text formatted code
+ * @param units the text's units
  * @param declared_at for each binding, where the text declares it
  * @param unnamed whether each binding has no name yet
  * @returns the text cut into chunks of about CHUNK_CHARS characters or
  * CHUNK_BINDINGS unnamed bindings, whichever comes first, each holding at
  * least one unnamed binding; cut before top-level statements where it can be,
- * otherwise before ever less indented lines
+ * otherwise before ever less indented lines; and each cut down to the units
+ * that its unnamed bindings are in, so that code named already isn't sent
+ * again in full
  */
-function chunks_of(text: string, declared_at: Int32Array, unnamed: (id: number) => boolean): Chunk[] {
+function chunks_of(text: string, units: readonly Unit[], declared_at: Int32Array, unnamed: (id: number) => boolean): Chunk[] {
 	const order = Array.from(declared_at.keys()).filter(unnamed).toSorted((a, b) => declared_at[a]! - declared_at[b]!);
 	const chunks: Chunk[] = [];
 	let chunk: Chunk = { start: 0, end: text.length, bindings: [] };
@@ -127,7 +153,11 @@ function chunks_of(text: string, declared_at: Int32Array, unnamed: (id: number) 
 	}
 	chunk.bindings.push(...order.slice(next));
 	chunks.push(chunk);
-	return chunks.filter((candidate) => candidate.bindings.length > 0);
+	return chunks.filter((candidate) => candidate.bindings.length > 0).map((candidate) => ({
+		start:    Math.max(candidate.start, unit_lines(text, units, declared_at[candidate.bindings[0]!]!)[0]),
+		end:      Math.min(candidate.end, unit_lines(text, units, declared_at[candidate.bindings.at(-1)!]!)[1]),
+		bindings: candidate.bindings,
+	}));
 }
 
 /**
@@ -178,6 +208,18 @@ function shortened(text: string, start: number, end: number, long: readonly [num
 	}
 	parts.push(text.slice(at, end));
 	return parts.join("");
+}
+
+/**
+ * @param name a name Claude gave
+ * @returns the name, with "_" after a reserved word, e.g. "default_"; or
+ * undefined if it isn't an identifier, or is a placeholder
+ */
+function usable(name: string | undefined): string | undefined {
+	if (name === undefined || !/^[A-Za-z_$][\w$]*$/.test(name) || /^_\d+$/.test(name)) {
+		return undefined;
+	}
+	return is_usable_name(name) ? name : `${name}_`;
 }
 
 /**
@@ -240,12 +282,13 @@ async function name_bundle(path: string, analysis: Analysis, names: Map<string, 
 	const text = await format_code(rename(analysis, placeholders), path);
 	// Where the rendered text declares each binding
 	const declared_at = new Int32Array(analysis.bindings.length).fill(-1);
-	for (const binding of analyze(text, analysis.source_type, `${path} (rendered)`).bindings) {
+	const rendered = analyze(text, analysis.source_type, `${path} (rendered)`);
+	for (const binding of rendered.bindings) {
 		declared_at[Number(binding.name.slice(1))] = binding.declared_at;
 	}
 	A(!declared_at.includes(-1), () => `${path}: a binding lost its placeholder`);
 	const long   = long_strings(text, analysis.source_type, path);
-	const chunks = chunks_of(text, declared_at, (id) => name_of(id) === undefined);
+	const chunks = chunks_of(text, rendered.units, declared_at, (id) => name_of(id) === undefined);
 	const unnamed = chunks.reduce((sum, chunk) => sum + chunk.bindings.length, 0);
 	log.info(`${path}: ${unnamed} of ${analysis.bindings.length} bindings to name, in ${chunks.length} chunks`);
 
@@ -272,8 +315,8 @@ async function name_bundle(path: string, analysis: Analysis, names: Map<string, 
 					budget.usd -= spend.usd;
 					const entries: [string, string][] = [];
 					for (const id of chunk.bindings) {
-						const name = given[`_${id}`];
-						if (name !== undefined && is_usable_name(name) && !/^_\d+$/.test(name)) {
+						const name = usable(given[`_${id}`]);
+						if (name !== undefined) {
 							entries.push([keys[id]!, name]);
 							names.set(keys[id]!, name);
 						}
