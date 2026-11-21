@@ -97,10 +97,13 @@ export async function read_files(version: Version): Promise<Map<string, string>>
 	const files = new Map<string, string>();
 	for (const entry of stdout.split("\n").filter((line) => line.startsWith("extension/") && !line.endsWith("/")).toSorted()) {
 		const path = entry.slice("extension/".length);
-		if (LEFT_OUT.test(path) || !(BUNDLES.has(path) || TEXT_FILE.test(path))) {
+		if (LEFT_OUT.test(path)) {
 			continue;
 		}
-		A(!/\.m?js$/.test(path) || BUNDLES.has(path), () => `${version.vsix_file}: unexpected script ${path}`);
+		A(!/\.[cm]?js$/.test(path) || BUNDLES.has(path), () => `${version.vsix_file}: unexpected script ${path}`);
+		if (!(BUNDLES.has(path) || TEXT_FILE.test(path))) {
+			continue;
+		}
 		// unzip takes its arguments as patterns.
 		A(!/[*?[\]\\]/.test(entry), () => `${version.vsix_file}: ${entry} has pattern characters`);
 		const { stdout: text } = await exec_file("unzip", ["-p", vsix, entry], { maxBuffer: 2 ** 28, encoding: "utf8" });
@@ -109,7 +112,11 @@ export async function read_files(version: Version): Promise<Map<string, string>>
 	A(files.has("extension.js"), () => `${version.vsix_file}: no extension.js`);
 	if (files.has("webview/index.js")) {
 		// The webview's top-level names are its own only if it is a module.
-		A(/<script[^>]*\bsrc=[^>]*type="module"/.test(files.get("extension.js")!), () => `${version.vsix_file}: webview/index.js not loaded as a module`);
+		const loaded = files.get("extension.js")!.match(/<script\b[^>]*\bsrc=[^>]*>/g) ?? [];
+		A.gt(loaded.length, 0, () => `${version.vsix_file}: extension.js loads no script into the webview`);
+		for (const tag of loaded) {
+			A(/\btype=["']module["']/.test(tag), () => `${version.vsix_file}: the webview loads a script that isn't a module: ${tag}`);
+		}
 	}
 	return files;
 }
