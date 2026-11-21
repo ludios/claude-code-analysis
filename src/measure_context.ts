@@ -11,19 +11,16 @@
 // feature flags cannot vary the prompt and nothing is sent anywhere; and as
 // PID 1, this process takes every session still running down with it.
 
-import { execFile, spawn } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
-import { once } from "node:events";
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import type { Server, ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
-import { availableParallelism, networkInterfaces, tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { A } from "ayy";
+import { API_KEY, enter_sandbox, ok_reply, seed_config, start_mock_api, TuiSession } from "./claude_harness.ts";
+import type { VsixRow } from "./claude_harness.ts";
 
 const INPUT_JSONL  = "data/vsix_sizes.jsonl";
 const OUTPUT_JSONL = "data/initial_context.jsonl";
@@ -33,8 +30,7 @@ const PLATFORM     = "linux-x64";
 const BINARY_ENTRY = "extension/resources/native-binary/claude";
 
 /** The first user turn typed into each session; not counted as context. */
-const PROMPT  = "hi";
-const API_KEY = "sk-ant-api03-placeholder";
+const PROMPT = "hi";
 /** Start of the system block carrying per-request billing metadata rather than prompt text. */
 const BILLING_HEADER = "x-anthropic-billing-header:";
 
@@ -71,15 +67,6 @@ const SERIES: Series[] = [
 
 const log = getLogger(["context"]);
 const exec_file = promisify(execFile);
-
-/** One row of data/vsix_sizes.jsonl, as written by process_vsix.ts. */
-interface VsixRow {
-	vsix_file: string;
-	platform: string;
-	version: string;
-	release_date: string;
-	claude_size: number | null;
-}
 
 interface ContentBlock {
 	type: string;
@@ -120,17 +107,6 @@ interface ContextRow {
 }
 
 /**
- * Check that this process runs in the private network and PID namespaces
- * set up by `pnpm run context`, and bring up loopback.
- */
-async function enter_sandbox(): Promise<void> {
-	const others = Object.keys(networkInterfaces()).filter((name) => name !== "lo");
-	A.eq(others.join(","), "", "network interfaces other than loopback are visible; run this via `pnpm run context`");
-	A.eq(process.pid, 1, "not PID 1 of a PID namespace; run this via `pnpm run context`");
-	await exec_file("ip", ["link", "set", "lo", "up"]);
-}
-
-/**
  * @returns whether the request opens the conversation with the typed prompt:
  *   it has tool definitions that are not deferred (side requests for titles
  *   and topics do not), no assistant turn yet, and exactly one content block
@@ -141,205 +117,6 @@ function is_initial_request(body: MessagesBody): boolean {
 	return (body.tools ?? []).some((tool) => tool.defer_loading !== true)
 		&& body.messages.every((message) => message.role !== "assistant")
 		&& texts.filter((text) => text === PROMPT).length === 1;
-}
-
-/**
- * Answer a Messages request with an assistant turn saying "ok", streamed
- * when the request asks for it.
- * @param res response to write
- * @param body the parsed request
- */
-function write_ok_reply(res: ServerResponse, body: MessagesBody): void {
-	const message = {
-		id:            "msg_initial_context",
-		type:          "message",
-		role:          "assistant",
-		model:         body.model,
-		content:       [],
-		stop_reason:   null,
-		stop_sequence: null,
-		usage:         { input_tokens: 1, output_tokens: 1 },
-	};
-	if (!body.stream) {
-		res.writeHead(200, { "content-type": "application/json" });
-		res.end(JSON.stringify({ ...message, content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }));
-		return;
-	}
-	const events = [
-		{ type: "message_start", message },
-		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-		{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
-		{ type: "content_block_stop", index: 0 },
-		{ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
-		{ type: "message_stop" },
-	];
-	res.writeHead(200, { "content-type": "text/event-stream" });
-	res.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
-}
-
-/**
- * Serve a stand-in for the Anthropic API on an ephemeral loopback port.
- * Every Messages request is answered "ok", so that side requests made before
- * the main one (quota checks, topic detection) complete normally; token
- * counting answers 1, and other endpoints 404.
- * @param on_messages called with the raw and parsed body of each Messages request
- * @returns the listening server and the base URL to give the binary
- */
-async function start_mock_api(on_messages: (raw: string, body: MessagesBody) => void): Promise<{ server: Server, base_url: string }> {
-	const server = createServer((req, res) => {
-		let raw = "";
-		req.setEncoding("utf8");
-		req.on("data", (chunk: string) => {
-			raw += chunk;
-		});
-		req.on("end", () => {
-			const path = req.url?.split("?")[0];
-			if (req.method === "POST" && path === "/v1/messages/count_tokens") {
-				res.writeHead(200, { "content-type": "application/json" });
-				res.end(JSON.stringify({ input_tokens: 1 }));
-				return;
-			}
-			if (req.method !== "POST" || path !== "/v1/messages") {
-				log.debug(`mock API: 404 for ${req.method} ${req.url}`);
-				res.writeHead(404);
-				res.end();
-				return;
-			}
-			let body: MessagesBody;
-			try {
-				body = JSON.parse(raw) as MessagesBody;
-				on_messages(raw, body);
-			} catch (error) {
-				log.warn(`mock API: unreadable Messages request: ${String(error)}`);
-				res.writeHead(400);
-				res.end();
-				return;
-			}
-			write_ok_reply(res, body);
-		});
-	});
-	server.listen(0, "127.0.0.1");
-	await once(server, "listening");
-	const { port } = server.address() as AddressInfo;
-	return { server, base_url: `http://127.0.0.1:${port}` };
-}
-
-/**
- * An interactive `claude` running in a pseudo-terminal provided by
- * script(1), with its output kept for readiness checks and error messages.
- */
-class TuiSession {
-	readonly #child: ChildProcess;
-	readonly #exited: Promise<unknown>;
-	#output         = "";
-	#last_output_ms = 0;
-	#exit_code: number | null | undefined;
-
-	/**
-	 * @param argv binary path and arguments; must not contain single quotes
-	 * @param cwd working directory of the session
-	 * @param env complete environment of the session
-	 */
-	constructor(argv: string[], cwd: string, env: Record<string, string>) {
-		for (const arg of argv) {
-			A(!arg.includes("'"), () => `argument ${arg} contains a single quote`);
-		}
-		const command = argv.map((arg) => `'${arg}'`).join(" ");
-		this.#child = spawn("script", ["-qfec", command, "/dev/null"], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
-		const on_output = (chunk: Buffer) => {
-			this.#output         = (this.#output + chunk.toString("utf8")).slice(-65_536);
-			this.#last_output_ms = Date.now();
-		};
-		this.#child.stdout!.on("data", on_output);
-		this.#child.stderr!.on("data", on_output);
-		// Keys typed while the session is exiting may hit a closed pipe.
-		this.#child.stdin!.on("error", () => {});
-		this.#exited = once(this.#child, "exit");
-		this.#child.on("exit", (code) => {
-			this.#exit_code = code;
-		});
-	}
-
-	/** Wait until the TUI has drawn something and then gone quiet for QUIET_MS. */
-	async wait_until_quiet(): Promise<void> {
-		const deadline = Date.now() + READY_TIMEOUT_MS;
-		while (this.#last_output_ms === 0 || Date.now() - this.#last_output_ms < QUIET_MS) {
-			this.#check_alive();
-			A.lt(Date.now(), deadline, () => `TUI did not settle within ${READY_TIMEOUT_MS} ms:\n${this.tail()}`);
-			await sleep(100);
-		}
-	}
-
-	/**
-	 * Wait for a promise while the session is alive.
-	 * @param promise what to wait for; must not resolve to undefined
-	 * @param timeout_ms how long to wait
-	 * @returns the promise's value, or undefined on timeout
-	 */
-	async wait_for<T>(promise: Promise<T>, timeout_ms: number): Promise<T | undefined> {
-		const deadline = Date.now() + timeout_ms;
-		while (Date.now() < deadline) {
-			const value = await Promise.race([promise, sleep(100, undefined)]);
-			if (value !== undefined) {
-				return value;
-			}
-			this.#check_alive();
-		}
-		return undefined;
-	}
-
-	/** @param keys text or control characters to send to the terminal */
-	type(keys: string): void {
-		this.#child.stdin!.write(keys);
-	}
-
-	/** @returns the end of the output with escape sequences removed, for error messages */
-	tail(): string {
-		// oxlint-disable-next-line no-control-regex
-		return this.#output.replace(/\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-Za-z]|.)/g, "").slice(-2000);
-	}
-
-	/**
-	 * Quit with Ctrl-C (a second one confirms) and wait for the exit, so that
-	 * claude is not still writing into its home afterwards. Failing that,
-	 * SIGTERM: claude runs in a session of its own under script(1), out of
-	 * reach of signals to script, but script passes SIGTERM on to it.
-	 */
-	async close(): Promise<void> {
-		const deadline = Date.now() + EXIT_TIMEOUT_MS;
-		while (this.#exit_code === undefined && Date.now() < deadline) {
-			this.type("\x03");
-			await sleep(300);
-		}
-		if (this.#exit_code === undefined) {
-			log.warn(`session ignored Ctrl-C for ${EXIT_TIMEOUT_MS} ms; terminating it:\n${this.tail()}`);
-			this.#child.kill("SIGTERM");
-			await Promise.race([this.#exited, sleep(EXIT_TIMEOUT_MS)]);
-		}
-		if (this.#exit_code === undefined) {
-			log.error(`session survived SIGTERM for ${EXIT_TIMEOUT_MS} ms; killing script(1), which may leave claude running`);
-			this.#child.kill("SIGKILL");
-			await this.#exited;
-		}
-	}
-
-	#check_alive(): void {
-		A.eq(this.#exit_code, undefined, () => `session exited:\n${this.tail()}`);
-	}
-}
-
-/**
- * Global config that skips the first-run dialogs: onboarding, approving the
- * API key from the environment, and trusting the working directory.
- * @param cwd the session's working directory
- */
-function seed_config(cwd: string): object {
-	return {
-		hasCompletedOnboarding: true,
-		theme:                  "dark",
-		customApiKeyResponses:  { approved: [API_KEY.slice(-20)], rejected: [] },
-		projects:               { [cwd]: { hasTrustDialogAccepted: true } },
-	};
 }
 
 /**
@@ -359,11 +136,15 @@ async function capture_initial_request(binary_path: string, model_arg: string, l
 	await writeFile(join(home, ".claude.json"), JSON.stringify(seed_config(cwd)));
 
 	const main_request = Promise.withResolvers<string>();
+	// Every Messages request is answered "ok", so that side requests made
+	// before the main one (quota checks, topic detection) complete normally.
 	const { server, base_url } = await start_mock_api((raw, body) => {
-		if (is_initial_request(body)) {
+		const request = body as MessagesBody;
+		if (is_initial_request(request)) {
 			main_request.resolve(raw);
 		}
-	});
+		return ok_reply(request.model);
+	}, log);
 	const session = new TuiSession([binary_path, "--model", model_arg], cwd, {
 		PATH:                process.env["PATH"] ?? "/usr/bin:/bin",
 		HOME:                home,
@@ -371,13 +152,13 @@ async function capture_initial_request(binary_path: string, model_arg: string, l
 		ANTHROPIC_BASE_URL:  base_url,
 		ANTHROPIC_API_KEY:   API_KEY,
 		DISABLE_AUTOUPDATER: "1",
-	});
+	}, log);
 	try {
 		// A dialog shown at startup (e.g. 2.1.42's "Welcome to Opus 4.6" effort
 		// choice) takes the keys, and Enter picks its default; the prompt box
 		// is empty afterwards, so submit again.
 		for (let attempt = 1; attempt <= SUBMIT_ATTEMPTS; attempt++) {
-			await session.wait_until_quiet();
+			await session.wait_until_quiet(QUIET_MS, READY_TIMEOUT_MS);
 			session.type(PROMPT);
 			await sleep(300);
 			session.type("\r");
@@ -389,7 +170,7 @@ async function capture_initial_request(binary_path: string, model_arg: string, l
 		}
 		throw new Error(`no request with tools after submitting the prompt ${SUBMIT_ATTEMPTS} times:\n${session.tail()}`);
 	} finally {
-		await session.close();
+		await session.close(EXIT_TIMEOUT_MS);
 		server.closeAllConnections();
 		server.close();
 		await rm(dir, { recursive: true, force: true });
@@ -521,7 +302,7 @@ async function main(): Promise<void> {
 			{ category: ["logtape", "meta"], sinks: ["console"], lowestLevel: "warning" },
 		],
 	});
-	await enter_sandbox();
+	await enter_sandbox("context");
 	const jsonl = await readFile(INPUT_JSONL, "utf8");
 	const rows  = jsonl.trimEnd().split("\n")
 		.map((line) => JSON.parse(line) as VsixRow)
