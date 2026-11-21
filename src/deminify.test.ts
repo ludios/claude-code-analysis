@@ -81,6 +81,12 @@ describe("renaming", () => {
 		expect(names.get("a")).not.toBe(names.get("b"));
 	});
 
+	test("keeps the name of a top-level var that is a CommonJS wrapper parameter", async () => {
+		const { names } = await renamed("var __dirname=f(__dirname),a=__dirname;", "commonjs", { __dirname: "directory", a: "base" });
+		expect(names.get("__dirname")).toBe("__dirname");
+		expect(names.get("a")).toBe("base");
+	});
+
 	test("accepts the formatter's flattening of nested logical expressions", async () => {
 		const { output } = await renamed("function f(a,b,c){return a&&(b&&c)}", "commonjs", {});
 		expect(output).toContain("return a && b && c;");
@@ -114,7 +120,6 @@ describe("refusals", () => {
 		["with", "with(o){x}", /`with`/],
 		["direct eval", "function f(a){return eval(\"a\")}", /direct eval/],
 		["a sloppy block function", "if(x){function f(){}}", /nested in a block/],
-		["a redeclared CommonJS parameter", "var require=1;", /CommonJS wrapper/],
 		["a shorthand __proto__", "var __proto__=1;var o={__proto__};", /shorthand __proto__/],
 		["a declared arguments", "function f(){var arguments;return arguments}", /`arguments` declared/],
 	])("refuses %s", (_, code, message) => {

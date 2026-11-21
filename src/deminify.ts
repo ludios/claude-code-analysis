@@ -84,6 +84,11 @@ export interface Analysis {
 	 * `X(ns, {parseInline: () => b})`, the first name each is exported as:
 	 * the original name, or close to it. */
 	export_names: Map<number, string>;
+	/** Bindings that keep their name whatever name is wanted for them: in
+	 * CommonJS, a top-level declaration of a parameter of the function that
+	 * Node.js wraps the module in, e.g. `var __dirname`, which is that
+	 * parameter, holding its value until assigned. */
+	fixed: Set<number>;
 }
 
 /** Words that can't name a binding in strict code, plus names whose rebinding
@@ -96,7 +101,7 @@ const UNUSABLE_NAMES = new Set((
 	"arguments eval undefined NaN Infinity globalThis constructor async"
 ).split(" "));
 /** Parameters of the function that Node.js wraps a CommonJS module in. A
- * top-level `var require` would be that parameter, not a binding of its own. */
+ * top-level `var require` is that parameter, not a binding of its own. */
 const COMMONJS_WRAPPER_PARAMETERS = new Set(["exports", "require", "module", "__filename", "__dirname"]);
 /** Declarations that would make a module's names visible to other modules. */
 const MODULE_DECLARATIONS = new Set(["ImportDeclaration", "ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"]);
@@ -472,11 +477,7 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 	});
 	const top_scope = scopes.findIndex((scope) => scope.parent === 0);
 	A.eq(scopes.filter((scope) => scope.parent === 0).length, 1, () => `${label}: expected one scope inside the global scope`);
-	if (source_type === "commonjs") {
-		for (const id of scopes[top_scope]!.bindings) {
-			A(!COMMONJS_WRAPPER_PARAMETERS.has(bindings[id]!.name), () => `${label}: top-level ${bindings[id]!.name} redeclares a parameter of the CommonJS wrapper`);
-		}
-	}
+	const fixed = new Set(source_type === "commonjs" ? scopes[top_scope]!.bindings.filter((id) => COMMONJS_WRAPPER_PARAMETERS.has(bindings[id]!.name)) : []);
 	manager.scopes.forEach((scope, i) => {
 		const outer = new Set<number>();
 		const free  = new Set<string>();
@@ -520,6 +521,7 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		top_scope,
 		units:        top_level_units(program),
 		export_names: new Map(),
+		fixed,
 	};
 	for (const [start, name] of exports) {
 		const id = binding_at(analysis, start);
@@ -572,9 +574,10 @@ export function is_usable_name(name: string): boolean {
  * the binding is visible gets a numbered variant instead, e.g. "parse_2".
  * A binding whose name is not kept also avoids the names of the bindings of
  * every enclosing scope, so that it doesn't shadow them.
- * Scopes are visited outer first, and within a scope, bindings whose name
- * is kept go first, so that they keep the name if they can, and otherwise
- * bindings go in order, so that the earlier one gets the wanted name.
+ * Scopes are visited outer first, and within a scope, fixed bindings (see
+ * Analysis.fixed) go first, with their own names; then bindings whose name
+ * is kept, so that they keep the name if they can; and then the rest in
+ * order, so that the earlier one gets the wanted name.
  * @param analysis a file's analysis
  * @param wanted for each binding, a usable name
  * @param kept for each binding, whether `wanted` is a name it had before
@@ -602,9 +605,13 @@ export function resolve_names(analysis: Analysis, wanted: readonly string[], kep
 			A(names[id] !== undefined, () => `binding ${id} referenced before its scope was visited`);
 			taken.add(names[id]);
 		}
-		const own   = new Set<string>();
-		const order = [...scope.bindings.filter((id) => kept[id]), ...scope.bindings.filter((id) => !kept[id])];
-		for (const id of order) {
+		const own = new Set<string>();
+		for (const id of scope.bindings.filter((binding) => analysis.fixed.has(binding))) {
+			names[id] = analysis.bindings[id]!.name;
+			own.add(names[id]);
+		}
+		const rest = scope.bindings.filter((binding) => !analysis.fixed.has(binding));
+		for (const id of [...rest.filter((binding) => kept[binding]), ...rest.filter((binding) => !kept[binding])]) {
 			const base = wanted[id]!;
 			A(is_usable_name(base), () => `unusable name ${JSON.stringify(base)}`);
 			let name = base;
