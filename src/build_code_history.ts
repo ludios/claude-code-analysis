@@ -18,9 +18,14 @@
 // from the bundler's exports or from data/code_names.jsonl (written by
 // name_code_history.ts); the third renames each version, keeping each
 // identity's name from the version before unless a clash forces a change,
-// and commits it. An identity's name from data/code_names.jsonl is the one
-// for its first version that has one, so that naming a newer version
-// renames nothing that has a name already.
+// and commits it.
+//
+// An identity's name from data/code_names.jsonl is the name for its
+// binding's code in the oldest version whose code for it has a name. While
+// only new releases are named, a binding whose code changes keeps its name.
+// Naming an older version, though, can give an identity that has a name
+// already the older code's name, in every version. A trial build of some
+// versions looks for names only in those versions.
 
 import { availableParallelism, totalmem } from "node:os";
 import { Worker } from "node:worker_threads";
@@ -41,12 +46,13 @@ const OUTPUT_DIR = "code-history";
 const TRIAL_OUTPUT_DIR = "code-history-trial";
 /** Author and committer of every commit. */
 const IDENTITY = "code-history <code-history@localhost>";
-/** Peak memory of a worker deminifying the biggest bundle (2.4 GB), plus headroom. */
+/** Peak memory of a worker deminifying the biggest bundle (2.4 GB), plus
+ * headroom. Workers have the process's heap limit, as V8 takes
+ * --max-old-space-size for every thread. */
 const WORKER_BYTES = 3 * 2 ** 30;
-/** A worker's heap limit, in MiB, a little above what it needs. */
-const WORKER_HEAP_MB = 4096;
-/** Versions in flight at once, beyond the one being worked on. */
-const LOOKAHEAD = 8;
+/** Versions in flight at once, beyond the one being worked on: enough to keep
+ * the workers busy, as each version is 4 or 5 tasks. */
+const LOOKAHEAD = 4;
 /** Placeholder names, by kind: a top-level binding's gets its identity's number. */
 const PLACEHOLDERS: Record<BindingKind, string> = {
 	function: "fn",
@@ -72,10 +78,8 @@ interface Identities {
 	top_level: boolean[];
 	/** For each identity, the name it is first exported as, if any. */
 	export_names: (string | undefined)[];
-	/** For each identity, the name Claude gave its binding where it first
-	 * appears with a name from Claude, if anywhere. The first such name stays
-	 * as later versions are named, so that the name of a binding whose code
-	 * changes doesn't change with it. */
+	/** For each identity, the name Claude gave its binding's code in the
+	 * oldest version whose code for it has a name, if any. */
 	given_names: (string | undefined)[];
 	/** For each identity, its name. */
 	names: string[];
@@ -103,10 +107,7 @@ class WorkerPool {
 	 */
 	constructor(size: number) {
 		for (let i = 0; i < size; i++) {
-			// The heap limit holds unless the process has --max-old-space-size, which is for every thread.
-			const worker = new Worker(new URL("./code_history_worker.ts", import.meta.url), {
-				resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
-			});
+			const worker = new Worker(new URL("./code_history_worker.ts", import.meta.url));
 			worker.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
 				const pending = this.#active.get(worker)!;
 				this.#active.delete(worker);
@@ -197,7 +198,9 @@ function prefetching<T>(versions: readonly Version[], start: (version: Version) 
 }
 
 /**
- * The first pass: matches each version of each bundle to its version before.
+ * The first pass: matches each version of each bundle to the last version
+ * before it that has the bundle, and finds each identity's export name and
+ * name from Claude.
  * @param versions every version, oldest first
  * @param given names Claude gave, by binding key
  * @param pool workers
@@ -350,7 +353,8 @@ async function main(): Promise<void> {
 	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers, into ${output_dir}`);
 	const pool = new WorkerPool(workers);
 	try {
-		const tables = await assign_identities(versions, await load_names(), pool);
+		const given  = await load_names();
+		const tables = await assign_identities(versions, given, pool);
 		for (const [path, table] of tables) {
 			name_identities(table);
 			const named = table.kinds.filter((_, identity) => table.export_names[identity] !== undefined || table.given_names[identity] !== undefined).length;
