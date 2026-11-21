@@ -57,6 +57,8 @@ const SESSION_ROOT = "/dev/shm";
 /** What perf counts, for the binary and all its descendants. */
 const PERF_EVENTS = ["task-clock", "instructions:u", "cycles:u", "page-faults", "major-faults"];
 const SESSION_TIMEOUT_MS = 180_000;
+/** How many times a session may be tried before the run fails. */
+const SESSION_ATTEMPTS   = 3;
 const EXIT_TIMEOUT_MS    = 20_000;
 /** How long the binary's process may take to appear after spawning perf. */
 const FIND_TIMEOUT_MS    = 10_000;
@@ -66,6 +68,10 @@ const TUI_SIZE = { cols: 120, rows: 40 };
  * quiet this long, and as done drawing a turn after this. */
 const READY_QUIET_MS   = 1000;
 const TURN_QUIET_MS    = 500;
+/** After quiet output, the binary must use at most this share of one CPU
+ * over this window to count as done drawing a turn. */
+const IDLE_WINDOW_MS   = 300;
+const IDLE_CPU_SHARE   = 0.1;
 const READY_TIMEOUT_MS = 30_000;
 /** Pause after each streamed content delta in TUI sessions, so that the TUI
  * draws the answers as they stream in, as from the real API (only faster),
@@ -328,6 +334,8 @@ interface Launch {
 	label: string;
 	/** Where to save the binary's stdout, if anywhere. */
 	dump_dir: string | undefined;
+	/** The kernel's USER_HZ, for reading CPU times from /proc. */
+	ticks_per_s: number;
 }
 
 /** Drives a running binary through the script's turns. */
@@ -520,7 +528,7 @@ class TuiDriver implements Driver {
 			if (await this.#session.wait_for(this.#launch.model.turn_started[index]!.promise, SUBMIT_WAIT_MS) !== undefined) {
 				const ended_at = await this.#session.wait_for(this.#launch.model.turn_ended[index]!.promise, SESSION_TIMEOUT_MS);
 				A(ended_at !== undefined, () => `${this.#launch.label}: turn ${index} did not end:\n${this.#session.tail()}`);
-				return await this.#session.wait_until_quiet(TURN_QUIET_MS, READY_TIMEOUT_MS, ended_at) - sent_at;
+				return await this.#settled(ended_at) - sent_at;
 			}
 			log.warn(`${this.#launch.label}: turn ${index} did not start after submit ${attempt}; submitting again:\n${this.#session.tail()}`);
 			await this.#session.wait_until_quiet(READY_QUIET_MS, READY_TIMEOUT_MS);
@@ -530,6 +538,28 @@ class TuiDriver implements Driver {
 
 	async close(): Promise<void> {
 		await this.#session.close(EXIT_TIMEOUT_MS);
+	}
+
+	/**
+	 * Wait until the TUI is done with a turn: its output has been quiet for
+	 * TURN_QUIET_MS, and the binary then stays nearly idle for IDLE_WINDOW_MS.
+	 * Quiet output alone is not enough, since one redraw by a slow renderer
+	 * (2.1.16) can take longer than TURN_QUIET_MS.
+	 * @param since_ms a performance.now() time; output before it does not count
+	 * @returns the performance.now() time of the last output
+	 */
+	async #settled(since_ms: number): Promise<number> {
+		const deadline = performance.now() + READY_TIMEOUT_MS;
+		for (let after = since_ms; ; after = 0) {
+			const last_output = await this.#session.wait_until_quiet(TURN_QUIET_MS, READY_TIMEOUT_MS, after);
+			const cpu_before  = await cpu_ms_of(this.claude_pid, this.#launch.ticks_per_s);
+			await sleep(IDLE_WINDOW_MS);
+			const cpu_used = await cpu_ms_of(this.claude_pid, this.#launch.ticks_per_s) - cpu_before;
+			if (cpu_used <= IDLE_WINDOW_MS * IDLE_CPU_SHARE && await this.#session.wait_until_quiet(TURN_QUIET_MS, READY_TIMEOUT_MS) === last_output) {
+				return last_output;
+			}
+			A.lt(performance.now(), deadline, () => `${this.#launch.label}: TUI still busy after ${READY_TIMEOUT_MS} ms:\n${this.#session.tail()}`);
+		}
 	}
 }
 
@@ -598,6 +628,7 @@ async function run_session(binary_path: string, label: string, mode: Mode, cold:
 			model,
 			label,
 			dump_dir,
+			ticks_per_s,
 		};
 		if (cold) {
 			await evict_from_cache(binary_path);
@@ -760,12 +791,20 @@ async function main(): Promise<void> {
 	let finished = 0;
 	await for_each_pooled(runnable, jobs, async ({ row, rep }) => {
 		const label = `${row.version} rep ${rep}`;
-		try {
-			const session = await run_session(binaries.get(row.version)!, label, mode, values.cold, ticks_per_s);
-			const run: RunRow = { version: row.version, release_date: row.release_date, file_size: row.claude_size!, rep, host, jobs, ...session };
-			await appendFile(values.out, `${JSON.stringify(run)}\n`);
-		} catch (error) {
-			throw new Error(`${label} failed`, { cause: error });
+		// A session that fails is run again, a few times, so that one flaky
+		// session does not end a run of hours.
+		for (let attempt = 1; ; attempt++) {
+			try {
+				const session = await run_session(binaries.get(row.version)!, label, mode, values.cold, ticks_per_s);
+				const run: RunRow = { version: row.version, release_date: row.release_date, file_size: row.claude_size!, rep, host, jobs, ...session };
+				await appendFile(values.out, `${JSON.stringify(run)}\n`);
+				break;
+			} catch (error) {
+				if (attempt === SESSION_ATTEMPTS) {
+					throw new Error(`${label} failed ${attempt} times`, { cause: error });
+				}
+				log.warn(`${label}: attempt ${attempt} failed; trying again. ${String(error)}`);
+			}
 		}
 		finished++;
 		if (finished % 10 === 0) {
