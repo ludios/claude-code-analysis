@@ -16,6 +16,8 @@ export interface ChartPage {
 	subtitle_html: string;
 	/** Footer line, as HTML. */
 	footer_html: string;
+	/** HTML placed between the chart and the data table, if any. */
+	notes_html?: string;
 	/** Label of the collapsible data table, e.g. "Data table (MB)". */
 	table_summary: string;
 	/** Data object embedded as `const DATA = ...` for the client script. */
@@ -85,6 +87,10 @@ main {
 h1 {
 	font-size: 20px;
 	margin: 0 0 4px;
+}
+h2 {
+	font-size: 16px;
+	margin: 24px 0 4px;
 }
 .subtitle {
 	margin: 0 0 20px;
@@ -374,6 +380,7 @@ ${page.subtitle_html === "" ? "" : `<p class="subtitle">${page.subtitle_html}</p
 	<div id="chart"></div>
 	<p class="legend-hint">Click a legend entry to hide or show its series.</p>
 </div>
+${page.notes_html ?? ""}
 <details class="table-view">
 	<summary>${page.table_summary}</summary>
 	<div class="table-scroll"><table id="data-table"></table></div>
