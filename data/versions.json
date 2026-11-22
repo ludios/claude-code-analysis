@@ -14308,5 +14308,629 @@
 		"platform": "darwin-arm64",
 		"last_updated": "2026-10-30T01:20:09.303Z",
 		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.314/1793322358063/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-02T17:57:36.95Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641558133/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-02T17:57:57.87Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641537792/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-02T17:58:56.157Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641627674/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-02T17:59:18.71Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641519790/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-02T17:59:29.84Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641592845/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-02T17:59:49.367Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641611105/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-02T18:01:10.72Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641575278/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.316",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-02T18:01:56.153Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.316/1793641643514/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-03T01:36:25.847Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669118172/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-03T01:38:22.5Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669136289/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-03T01:38:56.823Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669191318/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-03T01:38:58.337Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669230396/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-03T01:39:12.667Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669209729/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-03T01:40:19.89Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669155363/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-03T01:40:33.313Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669172629/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.317",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-03T01:41:33.69Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.317/1793669250101/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-04T00:12:48.2Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750457362/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-04T00:14:00.21Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750496765/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-04T00:15:40.76Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750554436/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-04T00:16:30.717Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750515115/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-04T00:16:45.447Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750475819/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-04T00:17:23.853Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750534347/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-04T00:18:57.51Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750595635/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.318",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-04T00:23:23.51Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.318/1793750574705/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-06T17:10:18.883Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984304274/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-06T17:11:51.08Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984341250/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-06T17:12:36.057Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984322168/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-06T17:13:29.933Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984423187/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-06T17:13:54.45Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984444746/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-06T17:14:37.1Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984401313/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-06T17:14:48.217Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984379682/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.319",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-06T17:16:10.403Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.319/1793984464167/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-09T19:29:10.927Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794251787505/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-09T19:31:30.063Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794251959140/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-09T19:31:37.89Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794251938180/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-09T19:31:43.123Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794252009345/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-09T19:32:22.39Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794251915285/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-09T19:36:23.48Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794252250156/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-09T19:36:33.973Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794252033366/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.321",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-09T19:38:49.077Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.321/1794251982550/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-10T02:36:26.243Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277469254/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-10T02:36:55.647Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277489421/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-10T02:37:13.363Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277448361/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-10T02:38:48.417Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277536109/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-10T02:39:02.543Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277583186/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-10T02:39:14.253Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277559793/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-10T02:40:34.717Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277604834/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.322",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-10T02:42:29.187Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.322/1794277512904/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-12T22:23:15.527Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521491636/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-12T22:24:20.263Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521413659/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-12T22:24:38.357Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521440529/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-12T22:24:41.85Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521518219/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-12T22:24:43.917Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521466615/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-12T22:26:44.15Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521543399/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-12T22:26:59.98Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521592959/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.323",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-12T22:29:43.173Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.323/1794521568835/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-13T20:50:34.523Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602345543/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-13T20:50:48.01Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602305064/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-13T20:52:10.597Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602407603/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-13T20:52:21.25Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602324866/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-13T20:52:57.247Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602264239/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-13T20:54:07.88Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602366504/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-13T20:54:13.643Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602285019/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.325",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-13T20:54:26.69Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.325/1794602388020/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-16T22:20:41.333Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794866964055/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-16T22:21:18.763Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794866923425/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-16T22:22:37.53Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794866942626/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-16T22:22:39.58Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794867044691/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-16T22:22:55.763Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794867023895/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-16T22:24:10.93Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794867065492/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-16T22:24:23.01Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794866984104/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.326",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-16T22:24:41.247Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.326/1794867004094/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-17T23:30:29.74Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957350131/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-17T23:30:46.667Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957328344/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-17T23:33:44.237Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957698489/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-17T23:34:10.133Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957719601/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-17T23:34:10.4Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957607018/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-17T23:34:28.14Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957627481/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-17T23:36:29.753Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957671787/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.327",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-17T23:37:01.217Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.327/1794957649154/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-19T01:24:44.287Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050754021/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-19T01:25:00.83Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050805663/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-19T01:25:42.743Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050844170/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-19T01:26:06.067Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050866578/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-19T01:26:20.53Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050824461/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-19T01:28:29.13Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050773938/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-19T01:29:10.58Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050887370/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.328",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-19T01:30:05.56Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.328/1795050919426/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-19T22:27:18.743Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126390580/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-19T22:29:22.037Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126463286/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-19T22:30:52.77Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126357637/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-19T22:31:14.007Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126605061/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-19T22:35:02.763Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126426625/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-19T22:38:37.867Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126569017/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-19T22:40:59.257Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126496277/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.329",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-19T22:47:07.887Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.329/1795126531086/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-20T22:45:47.737Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795213981950/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-20T22:46:30.633Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795213920904/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-20T22:47:27.85Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795213949803/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-20T22:47:51.197Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214040353/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-20T22:48:13.617Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214123293/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-20T22:48:53.863Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214071230/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-20T22:49:09.017Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214011738/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.330",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-20T22:51:02.12Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214099433/Microsoft.VisualStudio.Services.VSIXPackage"
 	}
 ]
