@@ -14,8 +14,9 @@ import type { Program } from "oxc-parser";
 import { format } from "oxfmt";
 import { A } from "ayy";
 
-/** How the host runs a file: Node.js require()s extension.js, and the
- * webview loads index.js with <script type="module">. */
+/** How the host runs a file: Node.js require()s extension.js, the webview
+ * loads index.js with <script type="module">, and index.js loads monaco.js
+ * with import(). */
 export type SourceType = "commonjs" | "module";
 
 /** How a binding is declared; "private" is a class's private name (`#x`). */
@@ -77,19 +78,22 @@ export interface Analysis {
 	/** Start offsets of shorthand properties (`{a}`, `{a = 1}`), whose key
 	 * must be written out (`{a: b}`) when the binding is renamed. */
 	shorthand_starts: Set<number>;
+	/** Start offsets of the identifiers in specifiers without `as` in
+	 * `export {a}`, whose exported name must be written out (`export {b as a}`)
+	 * when the binding is renamed. */
+	shorthand_export_starts: Set<number>;
 	/** Index in scopes of the scope holding the file's top-level declarations. */
 	top_scope: number;
 	units: Unit[];
 	/** For bindings that the bundler's export helper exports, e.g. with
-	 * `X(ns, {parseInline: () => b})`, the first name each is exported as:
-	 * the original name, or close to it. */
+	 * `X(ns, {parseInline: () => b})`, or that a module exports, e.g. with
+	 * `export {b as parseInline}`, the first name each is exported as: the
+	 * original name, or close to it, though not always a usable name. */
 	export_names: Map<number, string>;
 	/** Bindings that keep their name whatever name is wanted for them: in
 	 * CommonJS, a top-level declaration of a parameter of the function that
 	 * Node.js wraps the module in, e.g. `var __dirname`, which is that
-	 * parameter, holding its value until assigned; in a module, a binding
-	 * exported under its own name, as with `export {x}`, where renaming the
-	 * binding would rename the export. */
+	 * parameter, holding its value until assigned. */
 	fixed: Set<number>;
 }
 
@@ -105,8 +109,8 @@ const UNUSABLE_NAMES = new Set((
 /** Parameters of the function that Node.js wraps a CommonJS module in. A
  * top-level `var require` is that parameter, not a binding of its own. */
 const COMMONJS_WRAPPER_PARAMETERS = new Set(["exports", "require", "module", "__filename", "__dirname"]);
-/** Declarations that would make a module's names visible to other modules,
- * apart from the `export {a as b}` form, which inspect_program allows. */
+/** Static imports, and exports; inspect_program allows the exports that
+ * only list the module's own bindings, as in `export {a as b, c}`. */
 const MODULE_DECLARATIONS = new Set(["ImportDeclaration", "ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"]);
 
 /** Formatting of deminified code. It changes no string, so that the code
@@ -181,10 +185,11 @@ function children(node: Node): Node[] {
 interface Findings {
 	/** Start offsets of shorthand properties. */
 	shorthand_starts: Set<number>;
-	/** [start offset of an identifier, the name it is exported as] */
+	/** [start offset of an identifier that names a binding, the name the
+	 * binding is exported as] */
 	exports: [number, string][];
-	/** Start offsets of identifiers that `export {x}` exports under their own name. */
-	exported_as_own_name: number[];
+	/** Start offsets of the identifiers in specifiers without `as` in `export {a}`. */
+	shorthand_export_starts: Set<number>;
 }
 
 /**
@@ -220,18 +225,20 @@ function export_getters(node: Node): [number, string][] {
  * Throws on constructs that would make renaming unsound or that eslint-scope
  * doesn't model: `with`, direct `eval`, (in sloppy code, where Annex B hoists
  * them) plain function declarations nested in blocks, a shorthand
- * `{__proto__}`, which would set the prototype once written out, and imports
- * and exports, whose names other modules see, except for exports of the form
- * `export {a as b, c}`, which name each export apart from its binding.
+ * `{__proto__}`, which would set the prototype once written out, and static
+ * imports and exports, which share names with other modules, except for
+ * exports that only list the module's own bindings, as in
+ * `export {a as b, c}`, which renaming can keep exporting under the same
+ * names: as `export {x as b, y as c}`.
  * @param program the syntax tree
  * @param source_type how the host runs the file
  * @param label for error messages
- * @returns what else the walk finds
+ * @returns the shorthand properties, shorthand export specifiers, and exports found
  */
 function inspect_program(program: Program, source_type: SourceType, label: string): Findings {
 	const shorthand_starts = new Set<number>();
 	const exports: [number, string][] = [];
-	const exported_as_own_name: number[] = [];
+	const shorthand_export_starts = new Set<number>();
 	// Entries are [node, where it is]
 	const stack: [Node, "in_body" | "body" | "other"][] = [[program as unknown as Node, "other"]];
 	while (stack.length > 0) {
@@ -245,8 +252,9 @@ function inspect_program(program: Program, source_type: SourceType, label: strin
 				const name = exported.type === "Identifier" ? exported["name"] : exported["value"];
 				A.eq(typeof name, "string", () => `${label}: export under a ${exported.type} at ${exported.start}`);
 				exports.push([local.start, name as string]);
+				// Unlike `export {a as a}`, `export {a}` has one token for both names.
 				if (exported.start === local.start) {
-					exported_as_own_name.push(local.start);
+					shorthand_export_starts.add(local.start);
 				}
 			}
 		} else {
@@ -276,7 +284,7 @@ function inspect_program(program: Program, source_type: SourceType, label: strin
 			stack.push([child, statements ? "in_body" : child === body ? "body" : "other"]);
 		}
 	}
-	return { shorthand_starts, exports, exported_as_own_name };
+	return { shorthand_starts, exports, shorthand_export_starts };
 }
 
 /**
@@ -446,11 +454,11 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
  * @param code source text of a whole bundle
  * @param source_type how the host runs the file
  * @param label for error messages, e.g. the file's path
- * @returns its scopes and bindings
+ * @returns its scopes and bindings, and what renaming them must take care of
  */
 export function analyze(code: string, source_type: SourceType, label: string): Analysis {
 	const program = parse(code, source_type, label);
-	const { shorthand_starts, exports, exported_as_own_name } = inspect_program(program, source_type, label);
+	const { shorthand_starts, exports, shorthand_export_starts } = inspect_program(program, source_type, label);
 	const manager = analyze_scopes(program as never, {
 		ecmaVersion:      2025,
 		sourceType:       source_type,
@@ -539,6 +547,7 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		occurrence_starts:   Int32Array.from(occurrences, ([start]) => start),
 		occurrence_bindings: Int32Array.from(occurrences, ([, id]) => id),
 		shorthand_starts,
+		shorthand_export_starts,
 		top_scope,
 		units:        top_level_units(program),
 		export_names: new Map(),
@@ -549,11 +558,6 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		if (id !== -1 && !analysis.export_names.has(id)) {
 			analysis.export_names.set(id, name);
 		}
-	}
-	for (const start of exported_as_own_name) {
-		const id = binding_at(analysis, start);
-		A.neq(id, -1, () => `${label}: the export at ${start} names no binding`);
-		fixed.add(id);
 	}
 	return analysis;
 }
@@ -659,14 +663,15 @@ export function resolve_names(analysis: Analysis, wanted: readonly string[], kep
  */
 export function rename(analysis: Analysis, names: readonly string[]): string {
 	A.eq(names.length, analysis.bindings.length);
-	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts } = analysis;
+	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts, shorthand_export_starts } = analysis;
 	const parts: string[] = [];
 	let at = 0;
 	for (let i = 0; i < occurrence_starts.length; i++) {
 		const start = occurrence_starts[i]!;
 		const id    = occurrence_bindings[i]!;
 		const old   = bindings[id]!.name;
-		parts.push(code.slice(at, start), shorthand_starts.has(start) ? `${old}: ${names[id]}` : names[id]!);
+		const name  = names[id]!;
+		parts.push(code.slice(at, start), shorthand_starts.has(start) ? `${old}: ${name}` : shorthand_export_starts.has(start) ? `${name} as ${old}` : name);
 		at = start + old.length;
 	}
 	parts.push(code.slice(at));
@@ -676,8 +681,9 @@ export function rename(analysis: Analysis, names: readonly string[]): string {
 /**
  * @param parent a node
  * @param key the key under which the parent holds an Identifier
- * @returns whether that Identifier is a property name or label, compared by
- * its name, rather than a reference to a binding or global
+ * @returns whether that Identifier is a property name, label, or name that
+ * a module exports something as, compared by its name, rather than a
+ * reference to a binding or global
  */
 function is_name_position(parent: Node | null, key: string): boolean {
 	if (parent === null) {

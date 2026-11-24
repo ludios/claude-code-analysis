@@ -61,10 +61,9 @@ describe("renaming", () => {
 		expect(output).toContain("export { get_one as one, result as \"two\" }");
 	});
 
-	test("keeps the name of a binding exported under its own name", async () => {
-		const { names, output } = await renamed("var a=1;var b=a;export{a,b as c};", "module", { a: "alpha", b: "beta" });
-		expect(names.get("a")).toBe("a");
-		expect(output).toContain("export { a, beta as c }");
+	test("writes out the exported name of an export specifier without `as`", async () => {
+		const { output } = await renamed("var a=1;var b=a;export{a,b as c};", "module", { a: "alpha", b: "beta" });
+		expect(output).toContain("export { alpha as a, beta as c }");
 	});
 
 	test("writes out the key of a shorthand property", async () => {
@@ -122,6 +121,11 @@ describe("verification", () => {
 		expect(() => verify_renaming(analysis, rename(analysis, names), names, "test.js")).toThrow(/became a binding/);
 	});
 
+	test("rejects a changed export name", async () => {
+		const analysis = analysis_of("var a=1;export{a};", "module");
+		expect(() => verify_renaming(analysis, "var b = 1;\nexport { b };\n", ["b"], "test.js")).toThrow(/at original offset/);
+	});
+
 	test("rejects a changed string", async () => {
 		const analysis = analysis_of("var a=\"one\";");
 		expect(() => verify_renaming(analysis, "var a = \"two\";", ["a"], "test.js")).toThrow(/value differs/);
@@ -142,8 +146,9 @@ describe("refusals", () => {
 	test.each([
 		["an exported declaration", "export const a=1;", /ExportNamedDeclaration/],
 		["a re-export", "export{a}from\"./b.js\";", /ExportNamedDeclaration/],
-		["a default export", "var a=1;export default a;", /ExportDefaultDeclaration/],
-		["an import", "import{a}from\"./b.js\";a();", /ImportDeclaration/],
+		["an `export default` declaration", "var a=1;export default a;", /ExportDefaultDeclaration/],
+		["an `export *`", "export*from\"./b.js\";", /ExportAllDeclaration/],
+		["a static import", "import{a}from\"./b.js\";a();", /ImportDeclaration/],
 	])("refuses %s in a module", (_, code, message) => {
 		expect(() => analysis_of(code, "module")).toThrow(message);
 	});

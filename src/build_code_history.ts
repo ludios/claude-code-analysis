@@ -1,9 +1,10 @@
 // Builds code-history/, a git repository with one commit per version of the
 // Claude Code extension for VS Code, dated at the version's release and
 // tagged with the version, e.g. `git diff 2.1.329 2.1.330`. Each commit holds
-// the extension's text files, laid out as in the installed extension:
-// extension.js and webview/index.js deminified, the stylesheets formatted, and
-// the rest (package.json, ...) as they are.
+// the extension's text files, laid out as in the installed extension: the
+// bundles (extension.js, webview/index.js, and, from 2.1.331 on,
+// webview/monaco.js) deminified, the stylesheets formatted, and the rest
+// (package.json, ...) as they are.
 //
 // Deminifying renames every binding (declared name) of a bundle and formats
 // the code. A binding keeps its name from version to version, even though the

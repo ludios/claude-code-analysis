@@ -117,7 +117,7 @@ function first_occurrence(analysis: Analysis, start: number): number {
  * @returns the range's canonical form
  */
 function canonical(analysis: Analysis, start: number, end: number, prefix: string): Canonical {
-	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts } = analysis;
+	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts, shorthand_export_starts } = analysis;
 	const local = new Map<number, number>();
 	const outer: number[] = [];
 	const parts = [prefix, " "];
@@ -137,7 +137,8 @@ function canonical(analysis: Analysis, start: number, end: number, prefix: strin
 		} else {
 			outer.push(id);
 		}
-		parts.push(code.slice(at, position).replace(PLACEHOLDER_CHARACTERS, "\uFFFD"), shorthand_starts.has(position) ? `${binding.name}:${placeholder}` : placeholder);
+		const written = shorthand_starts.has(position) ? `${binding.name}:${placeholder}` : shorthand_export_starts.has(position) ? `${placeholder} as ${binding.name}` : placeholder;
+		parts.push(code.slice(at, position).replace(PLACEHOLDER_CHARACTERS, "\uFFFD"), written);
 		at = position + binding.name.length;
 	}
 	parts.push(code.slice(at, end).replace(PLACEHOLDER_CHARACTERS, "\uFFFD"));
