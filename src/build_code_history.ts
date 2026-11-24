@@ -51,9 +51,6 @@ const IDENTITY = "code-history <code-history@localhost>";
  * headroom. Workers have the process's heap limit, as V8 takes
  * --max-old-space-size for every thread. */
 const WORKER_BYTES = 3 * 2 ** 30;
-/** Versions in flight at once, beyond the one being worked on: enough to keep
- * the workers busy, as each version is 4 or 5 tasks. */
-const LOOKAHEAD = 4;
 /** Tasks a worker is given at once: the one it runs, and the next, which
  * waits in its port, so that a worker that finishes while the main thread is
  * busy has a task to go on with. */
@@ -107,6 +104,8 @@ interface PoolWorker {
 /** Runs tasks on a fixed number of worker threads. A worker that dies fails
  * its tasks, and every task after them. */
 class WorkerPool {
+	/** How many workers it has. */
+	readonly size: number;
 	readonly #workers: PoolWorker[] = [];
 	readonly #queue: Pending[] = [];
 	#failure: Error | undefined;
@@ -116,6 +115,7 @@ class WorkerPool {
 	 * @param size how many workers to start
 	 */
 	constructor(size: number) {
+		this.size = size;
 		for (let i = 0; i < size; i++) {
 			const worker: PoolWorker = { thread: new Worker(new URL("./code_history_worker.ts", import.meta.url)), given: [] };
 			worker.thread.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
@@ -189,15 +189,16 @@ class WorkerPool {
  * Starts tasks for the versions in a window ahead of the one being worked
  * on, so that workers stay busy.
  * @param versions every version
+ * @param lookahead how many versions the window has beyond the one being worked on
  * @param start begins the work for a version
  * @returns a function to get a version's result, which starts the window's next version
  */
-function prefetching<T>(versions: readonly Version[], start: (version: Version) => Promise<T>): (v: number) => Promise<T> {
+function prefetching<T>(versions: readonly Version[], lookahead: number, start: (version: Version) => Promise<T>): (v: number) => Promise<T> {
 	/** Results not yet taken, by version index; taken ones are let go, to be collected. */
 	const started = new Map<number, Promise<T>>();
 	let next = 0;
 	return (v: number) => {
-		for (; next < Math.min(versions.length, v + LOOKAHEAD + 1); next++) {
+		for (; next < Math.min(versions.length, v + lookahead + 1); next++) {
 			const promise = start(versions[next]!);
 			// Failures surface when the version's result is awaited.
 			promise.catch(() => {});
@@ -225,7 +226,9 @@ async function assign_identities(versions: readonly Version[], given: ReadonlyMa
 		result.set(path, { per_version: [], kinds: [], top_level: [], export_names: [], given_names: [], names: [] });
 	}
 	const previous = new Map<string, { prepared: Prepared, identities: Int32Array }>();
-	const next = prefetching(versions, async (version) => {
+	// As many versions ahead as there are workers: a version is 1 to 3 tasks,
+	// and the slowest task of the version being worked on holds up the window.
+	const next = prefetching(versions, pool.size, async (version) => {
 		const files = await read_files(version);
 		const prepared = new Map<string, Prepared>();
 		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
@@ -293,7 +296,8 @@ function name_identities(table: Identities): void {
  */
 async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, pool: WorkerPool, output_dir: string): Promise<void> {
 	const writer = await HistoryWriter.open(output_dir, IDENTITY, versions.map((version) => version.version));
-	const next = prefetching(versions, async (version) => {
+	// As in assign_identities, though each version is 3 to 8 tasks here
+	const next = prefetching(versions, pool.size, async (version) => {
 		const files = await read_files(version);
 		const analyses = new Map<string, Analysis>();
 		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
@@ -306,7 +310,7 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 	let committed: Promise<void> = Promise.resolve();
 	const in_flight: Promise<void>[] = [];
 	for (let v = 0; v < versions.length; v++) {
-		if (in_flight.length > LOOKAHEAD) {
+		if (in_flight.length > pool.size) {
 			await in_flight.shift();
 		}
 		const version = versions[v]!;
