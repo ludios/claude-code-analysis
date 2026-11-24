@@ -97,6 +97,21 @@ export interface Analysis {
 	fixed: Set<number>;
 }
 
+/** What renaming a file, and verifying the renaming, take of its analysis,
+ * which is much quicker to send to another thread than the whole analysis. */
+export type Renamable = Pick<Analysis, "code" | "source_type" | "occurrence_starts" | "occurrence_bindings" | "shorthand_starts" | "shorthand_export_starts"> & {
+	bindings: readonly Pick<Binding, "name">[];
+};
+
+/**
+ * @param analysis a file's analysis
+ * @returns what renaming the file takes of it
+ */
+export function renamable(analysis: Analysis): Renamable {
+	const { code, source_type, occurrence_starts, occurrence_bindings, shorthand_starts, shorthand_export_starts } = analysis;
+	return { code, source_type, occurrence_starts, occurrence_bindings, shorthand_starts, shorthand_export_starts, bindings: analysis.bindings.map(({ name }) => ({ name })) };
+}
+
 /** Words that can't name a binding in strict code, plus names whose rebinding
  * would be confusing or an error: "constructor" for a private name, and
  * "async" for the target of a for-of loop (`for (async of xs)`). */
@@ -584,7 +599,7 @@ export function analyze(code: string, source_type: SourceType, label: string, pr
  * @param start an offset in its source
  * @returns the binding that an identifier token starting there names, or -1
  */
-export function binding_at(analysis: Analysis, start: number): number {
+export function binding_at(analysis: Pick<Analysis, "occurrence_starts" | "occurrence_bindings">, start: number): number {
 	const starts = analysis.occurrence_starts;
 	let low = 0;
 	let high = starts.length;
@@ -678,7 +693,7 @@ export function resolve_names(analysis: Analysis, wanted: readonly string[], kep
  * @param names for each binding, its new name, as from resolve_names
  * @returns the source with each binding renamed and nothing else changed
  */
-export function rename(analysis: Analysis, names: readonly string[]): string {
+export function rename(analysis: Renamable, names: readonly string[]): string {
 	A.eq(names.length, analysis.bindings.length);
 	const { code, occurrence_starts, occurrence_bindings, bindings, shorthand_starts, shorthand_export_starts } = analysis;
 	const parts: string[] = [];
@@ -779,7 +794,7 @@ function logical_operands(node: Node): Node[] {
  * @param names for each binding of the original, the name it should have
  * @param label for error messages
  */
-export function verify_renaming(original: Analysis, renamed_code: string, names: readonly string[], label: string): void {
+export function verify_renaming(original: Renamable, renamed_code: string, names: readonly string[], label: string): void {
 	const b_program = parse(renamed_code, original.source_type, `${label} (renamed)`);
 	const renamed   = analyze(renamed_code, original.source_type, `${label} (renamed)`, b_program);
 	A.eq(renamed.bindings.length, original.bindings.length, () => `${label}: binding count changed`);

@@ -36,7 +36,7 @@ import { binding_keys, match_bindings } from "./code_matching.ts";
 import { load_names } from "./code_names.ts";
 import type { Prepared } from "./code_matching.ts";
 import type { Task, TaskResult } from "./code_history_worker.ts";
-import { is_usable_name, resolve_names } from "./deminify.ts";
+import { is_usable_name, renamable, resolve_names } from "./deminify.ts";
 import type { Analysis, BindingKind } from "./deminify.ts";
 import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
 import type { Version } from "./extension_versions.ts";
@@ -331,7 +331,7 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 			const wanted = Array.from(identities, (identity) => had.get(identity) ?? table.names[identity]!);
 			const names = resolve_names(analysis, wanted, Array.from(identities, (identity) => had.has(identity)));
 			identities.forEach((identity, id) => had.set(identity, names[id]!));
-			outputs.set(path, pool.run<string>({ kind: "emit", analysis, names, label }));
+			outputs.set(path, pool.run<string>({ kind: "emit", analysis: renamable(analysis), names, label }));
 		}
 		const tree = (async () => new Map(await Promise.all([...outputs].map(async ([path, output]) => [path, await output] as const))))();
 		tree.catch(() => {});

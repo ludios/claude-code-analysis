@@ -5,7 +5,7 @@ import { parentPort } from "node:worker_threads";
 import { prepare } from "./code_matching.ts";
 import type { Prepared } from "./code_matching.ts";
 import { analyze, format_code, rename, verify_renaming } from "./deminify.ts";
-import type { Analysis, SourceType } from "./deminify.ts";
+import type { Analysis, Renamable, SourceType } from "./deminify.ts";
 
 export type Task =
 	/** Analyze a bundle, and prepare it for matching with another version. */
@@ -13,7 +13,7 @@ export type Task =
 	/** Analyze a bundle, without preparing it. */
 	| { kind: "analyze", code: string, source_type: SourceType, label: string }
 	/** Rename a bundle's bindings, format it, and verify that it is the same program. */
-	| { kind: "emit", analysis: Analysis, names: string[], label: string }
+	| { kind: "emit", analysis: Renamable, names: string[], label: string }
 	/** Format a stylesheet. */
 	| { kind: "format_css", code: string, label: string };
 
