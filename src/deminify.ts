@@ -97,8 +97,7 @@ export interface Analysis {
 	fixed: Set<number>;
 }
 
-/** What renaming a file, and verifying the renaming, take of its analysis,
- * which is much quicker to send to another thread than the whole analysis. */
+/** What renaming a file, and verifying the renaming, take of its analysis. */
 export type Renamable = Pick<Analysis, "code" | "source_type" | "occurrence_starts" | "occurrence_bindings" | "shorthand_starts" | "shorthand_export_starts"> & {
 	bindings: readonly Pick<Binding, "name">[];
 };

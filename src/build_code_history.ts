@@ -52,10 +52,13 @@ const IDENTITY = "code-history <code-history@localhost>";
  * the process's heap limit, as V8 takes --max-old-space-size for every
  * thread. */
 const WORKER_BYTES = 3 * 2 ** 30;
-/** Tasks a worker is given at once: the one it runs, and the next, which
- * waits in its port, so that a worker that finishes while the main thread is
+/** Tasks a worker is given at once: the one it runs, and the next, which it
+ * holds until then, so that a worker that finishes while the main thread is
  * busy has a task to go on with. */
 const TASKS_PER_WORKER = 2;
+/** Most versions to start ahead of the one being worked on, which keeps what
+ * the main thread holds of them to about 2 GB. */
+const MAX_LOOKAHEAD = 16;
 /** Placeholder names, by kind: a top-level binding's gets its identity's number. */
 const PLACEHOLDERS: Record<BindingKind, string> = {
 	function: "fn",
@@ -232,9 +235,10 @@ async function assign_identities(versions: readonly Version[], given: ReadonlyMa
 		result.set(path, { per_version: [], kinds: [], top_level: [], export_names: [], given_names: [], names: [] });
 	}
 	const previous = new Map<string, { prepared: Prepared, identities: Int32Array }>();
-	// As many versions ahead as there are workers: a version is 1 to 3 tasks,
-	// and the slowest task of the version being worked on holds up the window.
-	const next = prefetching(versions, pool.size, async (version) => {
+	// As many versions ahead as there are workers, up to MAX_LOOKAHEAD: a
+	// version is 1 to 3 tasks, and the slowest task of the version being
+	// worked on holds up the window.
+	const next = prefetching(versions, Math.min(pool.size, MAX_LOOKAHEAD), async (version) => {
 		const files = await read_files(version);
 		const prepared = new Map<string, Prepared>();
 		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
@@ -302,8 +306,9 @@ function name_identities(table: Identities): void {
  */
 async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, pool: WorkerPool, output_dir: string): Promise<void> {
 	const writer = await HistoryWriter.open(output_dir, IDENTITY, versions.map((version) => version.version));
-	// As in assign_identities, though each version is 3 to 8 tasks here
-	const next = prefetching(versions, pool.size, async (version) => {
+	// As in assign_identities, though a version is 2 to 8 tasks here
+	const lookahead = Math.min(pool.size, MAX_LOOKAHEAD);
+	const next = prefetching(versions, lookahead, async (version) => {
 		const files = await read_files(version);
 		const analyses = new Map<string, Analysis>();
 		await Promise.all([...BUNDLES].filter(([path]) => files.has(path)).map(async ([path, source_type]) => {
@@ -316,7 +321,7 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 	let committed: Promise<void> = Promise.resolve();
 	const in_flight: Promise<void>[] = [];
 	for (let v = 0; v < versions.length; v++) {
-		if (in_flight.length > pool.size) {
+		if (in_flight.length > lookahead) {
 			await in_flight.shift();
 		}
 		const version = versions[v]!;
@@ -336,6 +341,7 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 			const wanted = Array.from(identities, (identity) => had.get(identity) ?? table.names[identity]!);
 			const names = resolve_names(analysis, wanted, Array.from(identities, (identity) => had.has(identity)));
 			identities.forEach((identity, id) => had.set(identity, names[id]!));
+			// Only what renaming takes of the analysis, which is much quicker to send
 			outputs.set(path, pool.run<string>({ kind: "emit", analysis: renamable(analysis), names, label }));
 		}
 		const tree = (async () => new Map(await Promise.all([...outputs].map(async ([path, output]) => [path, await output] as const))))();
