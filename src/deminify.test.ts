@@ -54,6 +54,19 @@ describe("renaming", () => {
 		expect(output.match(/#count_2\b/g)).toHaveLength(2);
 	});
 
+	test("renames an exported binding, keeping the name it is exported as", async () => {
+		const code = "function a(){return 1}var b=a();export{a as one,b as \"two\"};";
+		expect([...analysis_of(code, "module").export_names.values()]).toEqual(["one", "two"]);
+		const { output } = await renamed(code, "module", { a: "get_one", b: "result" });
+		expect(output).toContain("export { get_one as one, result as \"two\" }");
+	});
+
+	test("keeps the name of a binding exported under its own name", async () => {
+		const { names, output } = await renamed("var a=1;var b=a;export{a,b as c};", "module", { a: "alpha", b: "beta" });
+		expect(names.get("a")).toBe("a");
+		expect(output).toContain("export { a, beta as c }");
+	});
+
 	test("writes out the key of a shorthand property", async () => {
 		const { output } = await renamed("var a=1;var o={a};var{a:c}=o;", "commonjs", { a: "alpha", c: "gamma" });
 		expect(output).toContain("{ a: alpha }");
@@ -126,8 +139,13 @@ describe("refusals", () => {
 		expect(() => analysis_of(code)).toThrow(message);
 	});
 
-	test("refuses a module's exports", () => {
-		expect(() => analysis_of("export const a=1;", "module")).toThrow(/ExportNamedDeclaration/);
+	test.each([
+		["an exported declaration", "export const a=1;", /ExportNamedDeclaration/],
+		["a re-export", "export{a}from\"./b.js\";", /ExportNamedDeclaration/],
+		["a default export", "var a=1;export default a;", /ExportDefaultDeclaration/],
+		["an import", "import{a}from\"./b.js\";a();", /ImportDeclaration/],
+	])("refuses %s in a module", (_, code, message) => {
+		expect(() => analysis_of(code, "module")).toThrow(message);
 	});
 
 	test("allows an async generator nested in a block of sloppy code", () => {

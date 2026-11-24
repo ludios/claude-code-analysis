@@ -87,7 +87,9 @@ export interface Analysis {
 	/** Bindings that keep their name whatever name is wanted for them: in
 	 * CommonJS, a top-level declaration of a parameter of the function that
 	 * Node.js wraps the module in, e.g. `var __dirname`, which is that
-	 * parameter, holding its value until assigned. */
+	 * parameter, holding its value until assigned; in a module, a binding
+	 * exported under its own name, as with `export {x}`, where renaming the
+	 * binding would rename the export. */
 	fixed: Set<number>;
 }
 
@@ -103,7 +105,8 @@ const UNUSABLE_NAMES = new Set((
 /** Parameters of the function that Node.js wraps a CommonJS module in. A
  * top-level `var require` is that parameter, not a binding of its own. */
 const COMMONJS_WRAPPER_PARAMETERS = new Set(["exports", "require", "module", "__filename", "__dirname"]);
-/** Declarations that would make a module's names visible to other modules. */
+/** Declarations that would make a module's names visible to other modules,
+ * apart from the `export {a as b}` form, which inspect_program allows. */
 const MODULE_DECLARATIONS = new Set(["ImportDeclaration", "ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"]);
 
 /** Formatting of deminified code. It changes no string, so that the code
@@ -180,6 +183,8 @@ interface Findings {
 	shorthand_starts: Set<number>;
 	/** [start offset of an identifier, the name it is exported as] */
 	exports: [number, string][];
+	/** Start offsets of identifiers that `export {x}` exports under their own name. */
+	exported_as_own_name: number[];
 }
 
 /**
@@ -216,7 +221,8 @@ function export_getters(node: Node): [number, string][] {
  * doesn't model: `with`, direct `eval`, (in sloppy code, where Annex B hoists
  * them) plain function declarations nested in blocks, a shorthand
  * `{__proto__}`, which would set the prototype once written out, and imports
- * and exports, whose names other modules see.
+ * and exports, whose names other modules see, except for exports of the form
+ * `export {a as b, c}`, which name each export apart from its binding.
  * @param program the syntax tree
  * @param source_type how the host runs the file
  * @param label for error messages
@@ -225,12 +231,27 @@ function export_getters(node: Node): [number, string][] {
 function inspect_program(program: Program, source_type: SourceType, label: string): Findings {
 	const shorthand_starts = new Set<number>();
 	const exports: [number, string][] = [];
+	const exported_as_own_name: number[] = [];
 	// Entries are [node, where it is]
 	const stack: [Node, "in_body" | "body" | "other"][] = [[program as unknown as Node, "other"]];
 	while (stack.length > 0) {
 		const [node, place] = stack.pop()!;
 		A.neq(node.type, "WithStatement", () => `${label}: \`with\` at ${node.start}`);
-		A(!MODULE_DECLARATIONS.has(node.type), () => `${label}: ${node.type} at ${node.start}`);
+		if (node.type === "ExportNamedDeclaration" && node["declaration"] === null && node["source"] === null) {
+			for (const specifier of node["specifiers"] as Node[]) {
+				const local    = specifier["local"] as Node;
+				const exported = specifier["exported"] as Node;
+				A.eq(local.type, "Identifier", () => `${label}: export of a ${local.type} at ${local.start}`);
+				const name = exported.type === "Identifier" ? exported["name"] : exported["value"];
+				A.eq(typeof name, "string", () => `${label}: export under a ${exported.type} at ${exported.start}`);
+				exports.push([local.start, name as string]);
+				if (exported.start === local.start) {
+					exported_as_own_name.push(local.start);
+				}
+			}
+		} else {
+			A(!MODULE_DECLARATIONS.has(node.type), () => `${label}: ${node.type} at ${node.start}`);
+		}
 		if (node.type === "CallExpression") {
 			const callee = node["callee"] as Node;
 			A(!(callee.type === "Identifier" && callee["name"] === "eval"), () => `${label}: direct eval at ${node.start}`);
@@ -255,7 +276,7 @@ function inspect_program(program: Program, source_type: SourceType, label: strin
 			stack.push([child, statements ? "in_body" : child === body ? "body" : "other"]);
 		}
 	}
-	return { shorthand_starts, exports };
+	return { shorthand_starts, exports, exported_as_own_name };
 }
 
 /**
@@ -429,7 +450,7 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
  */
 export function analyze(code: string, source_type: SourceType, label: string): Analysis {
 	const program = parse(code, source_type, label);
-	const { shorthand_starts, exports } = inspect_program(program, source_type, label);
+	const { shorthand_starts, exports, exported_as_own_name } = inspect_program(program, source_type, label);
 	const manager = analyze_scopes(program as never, {
 		ecmaVersion:      2025,
 		sourceType:       source_type,
@@ -528,6 +549,11 @@ export function analyze(code: string, source_type: SourceType, label: string): A
 		if (id !== -1 && !analysis.export_names.has(id)) {
 			analysis.export_names.set(id, name);
 		}
+	}
+	for (const start of exported_as_own_name) {
+		const id = binding_at(analysis, start);
+		A.neq(id, -1, () => `${label}: the export at ${start} names no binding`);
+		fixed.add(id);
 	}
 	return analysis;
 }
@@ -669,6 +695,8 @@ function is_name_position(parent: Node | null, key: string): boolean {
 		case "BreakStatement":
 		case "ContinueStatement":
 			return key === "label";
+		case "ExportSpecifier":
+			return key === "exported";
 		case "MetaProperty":
 			return true;
 		default:

@@ -15,8 +15,9 @@ const VSIX_DIR    = "vsix";
 const PREFERRED_PLATFORMS = ["linux-x64", "universal"];
 /** The bundles, by path in the extension, and how the host runs each. */
 export const BUNDLES = new Map<string, SourceType>([
-	["extension.js",     "commonjs"],
-	["webview/index.js", "module"],
+	["extension.js",      "commonjs"],
+	["webview/index.js",  "module"],
+	["webview/monaco.js", "module"],
 ]);
 /** Other files to read, by path in the extension. */
 const TEXT_FILE = /\.(css|json|md|svg)$/i;

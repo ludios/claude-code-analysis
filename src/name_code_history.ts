@@ -56,8 +56,9 @@ const REQUEST_TIMEOUT_MS = 15 * 60_000;
 const LONG_STRING = 160;
 /** What each bundle is, for the prompt. */
 const DESCRIPTIONS = new Map([
-	["extension.js",     "the extension host's code, which runs in Node.js and connects VS Code with the Claude Code CLI"],
-	["webview/index.js", "the code of the chat panel's webview, a React app bundled with libraries such as React, Monaco, KaTeX, and marked"],
+	["extension.js",      "the extension host's code, which runs in Node.js and connects VS Code with the Claude Code CLI"],
+	["webview/index.js",  "the code of the chat panel's webview, a React app bundled with libraries such as React, KaTeX, and marked (and, before version 2.1.331, Monaco)"],
+	["webview/monaco.js", "the Monaco code editor, bundled as a module that the chat panel's webview imports when it first needs an editor"],
 ]);
 /**
  * @param prefix the placeholders' prefix, e.g. "_"
