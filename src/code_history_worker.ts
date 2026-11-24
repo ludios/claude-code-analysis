@@ -41,8 +41,11 @@ async function run(task: Task): Promise<TaskResult> {
 	}
 }
 
+/** The tasks given so far, done one at a time, in order, so that the worker
+ * holds one task's memory at once; it never rejects. */
+let done: Promise<void> = Promise.resolve();
 parentPort!.on("message", (task: Task) => {
-	run(task).then(
+	done = done.then(() => run(task)).then(
 		(result) => parentPort!.postMessage({ ok: true, result }),
 		(error: unknown) => parentPort!.postMessage({ ok: false, error: error instanceof Error ? error.stack ?? error.message : String(error) }),
 	);

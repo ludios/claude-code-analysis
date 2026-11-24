@@ -54,6 +54,10 @@ const WORKER_BYTES = 3 * 2 ** 30;
 /** Versions in flight at once, beyond the one being worked on: enough to keep
  * the workers busy, as each version is 4 or 5 tasks. */
 const LOOKAHEAD = 4;
+/** Tasks a worker is given at once: the one it runs, and the next, which
+ * waits in its port, so that a worker that finishes while the main thread is
+ * busy has a task to go on with. */
+const TASKS_PER_WORKER = 2;
 /** Placeholder names, by kind: a top-level binding's gets its identity's number. */
 const PLACEHOLDERS: Record<BindingKind, string> = {
 	function: "fn",
@@ -93,13 +97,18 @@ interface Pending {
 	reject: (error: Error) => void;
 }
 
+/** A worker thread of a pool. */
+interface PoolWorker {
+	thread: Worker;
+	/** The tasks given to it, oldest first, which it does in order. */
+	given: Pending[];
+}
+
 /** Runs tasks on a fixed number of worker threads. A worker that dies fails
- * its task, and every task after it. */
+ * its tasks, and every task after them. */
 class WorkerPool {
-	readonly #workers: Worker[] = [];
-	readonly #idle: Worker[] = [];
+	readonly #workers: PoolWorker[] = [];
 	readonly #queue: Pending[] = [];
-	readonly #active = new Map<Worker, Pending>();
 	#failure: Error | undefined;
 	#closing = false;
 
@@ -108,11 +117,10 @@ class WorkerPool {
 	 */
 	constructor(size: number) {
 		for (let i = 0; i < size; i++) {
-			const worker = new Worker(new URL("./code_history_worker.ts", import.meta.url));
-			worker.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
-				const pending = this.#active.get(worker)!;
-				this.#active.delete(worker);
-				this.#idle.push(worker);
+			const worker: PoolWorker = { thread: new Worker(new URL("./code_history_worker.ts", import.meta.url)), given: [] };
+			worker.thread.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
+				const pending = worker.given.shift();
+				A(pending !== undefined, "a worker answered a task it wasn't given");
 				if (message.ok) {
 					pending.resolve(message.result);
 				} else {
@@ -120,10 +128,9 @@ class WorkerPool {
 				}
 				this.#dispatch();
 			});
-			worker.on("error", (error: Error) => this.#fail(worker, error));
-			worker.on("exit", (code: number) => this.#fail(worker, new Error(`a worker exited with ${code}`)));
+			worker.thread.on("error", (error: Error) => this.#fail(worker, error));
+			worker.thread.on("exit", (code: number) => this.#fail(worker, new Error(`a worker exited with ${code}`)));
 			this.#workers.push(worker);
-			this.#idle.push(worker);
 		}
 	}
 
@@ -145,11 +152,15 @@ class WorkerPool {
 			}
 			return;
 		}
-		while (this.#idle.length > 0 && this.#queue.length > 0) {
-			const worker  = this.#idle.pop()!;
+		while (this.#queue.length > 0) {
+			// The least busy worker, so that an idle one goes first
+			const worker = this.#workers.reduce((least, other) => other.given.length < least.given.length ? other : least);
+			if (worker.given.length >= TASKS_PER_WORKER) {
+				return;
+			}
 			const pending = this.#queue.shift()!;
-			this.#active.set(worker, pending);
-			worker.postMessage(pending.task);
+			worker.given.push(pending);
+			worker.thread.postMessage(pending.task);
 		}
 	}
 
@@ -157,19 +168,20 @@ class WorkerPool {
 	 * @param worker a worker that died
 	 * @param error why
 	 */
-	#fail(worker: Worker, error: Error): void {
+	#fail(worker: PoolWorker, error: Error): void {
 		if (this.#closing) {
 			return;
 		}
 		this.#failure ??= error;
-		this.#active.get(worker)?.reject(error);
-		this.#active.delete(worker);
+		for (const pending of worker.given.splice(0)) {
+			pending.reject(error);
+		}
 		this.#dispatch();
 	}
 
 	async close(): Promise<void> {
 		this.#closing = true;
-		await Promise.all(this.#workers.map((worker) => worker.terminate()));
+		await Promise.all(this.#workers.map((worker) => worker.thread.terminate()));
 	}
 }
 
