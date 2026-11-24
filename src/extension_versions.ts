@@ -1,12 +1,11 @@
 // The downloaded versions of the Claude Code extension for VS Code, and their
 // text files, for build_code_history.ts and name_code_history.ts.
 
-import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { A } from "ayy";
 import type { SourceType } from "./deminify.ts";
+import { ZipReader } from "./zip.ts";
 
 const INPUT_JSONL = "data/vsix_sizes.jsonl";
 const VSIX_DIR    = "vsix";
@@ -23,8 +22,6 @@ export const BUNDLES = new Map<string, SourceType>([
 const TEXT_FILE = /\.(css|json|md|svg)$/i;
 /** Parts of the extension left out: the bundled CLI and binaries. */
 const LEFT_OUT = /^resources\/(claude-code|native-binary)\//;
-
-const exec_file = promisify(execFile);
 
 /** One row of data/vsix_sizes.jsonl, as far as this module reads it. */
 interface VsixRow {
@@ -93,22 +90,22 @@ export async function load_versions(): Promise<Version[]> {
  * bundles, and the stylesheets, JSON, Markdown, and SVG files
  */
 export async function read_files(version: Version): Promise<Map<string, string>> {
-	const vsix = join(VSIX_DIR, version.vsix_file);
-	const { stdout } = await exec_file("unzip", ["-Z1", vsix], { maxBuffer: 2 ** 24 });
+	const zip = await ZipReader.open(join(VSIX_DIR, version.vsix_file));
 	const files = new Map<string, string>();
-	for (const entry of stdout.split("\n").filter((line) => line.startsWith("extension/") && !line.endsWith("/")).toSorted()) {
-		const path = entry.slice("extension/".length);
-		if (LEFT_OUT.test(path)) {
-			continue;
+	try {
+		for (const entry of zip.paths().filter((name) => name.startsWith("extension/") && !name.endsWith("/")).toSorted()) {
+			const path = entry.slice("extension/".length);
+			if (LEFT_OUT.test(path)) {
+				continue;
+			}
+			A(!/\.[cm]?js$/.test(path) || BUNDLES.has(path), () => `${version.vsix_file}: unexpected script ${path}`);
+			if (!(BUNDLES.has(path) || TEXT_FILE.test(path))) {
+				continue;
+			}
+			files.set(path, (await zip.read(entry)).toString("utf8"));
 		}
-		A(!/\.[cm]?js$/.test(path) || BUNDLES.has(path), () => `${version.vsix_file}: unexpected script ${path}`);
-		if (!(BUNDLES.has(path) || TEXT_FILE.test(path))) {
-			continue;
-		}
-		// unzip takes its arguments as patterns.
-		A(!/[*?[\]\\]/.test(entry), () => `${version.vsix_file}: ${entry} has pattern characters`);
-		const { stdout: text } = await exec_file("unzip", ["-p", vsix, entry], { maxBuffer: 2 ** 28, encoding: "utf8" });
-		files.set(path, text);
+	} finally {
+		await zip.close();
 	}
 	A(files.has("extension.js"), () => `${version.vsix_file}: no extension.js`);
 	if (files.has("webview/index.js")) {
