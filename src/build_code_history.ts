@@ -47,9 +47,10 @@ const OUTPUT_DIR = "code-history";
 const TRIAL_OUTPUT_DIR = "code-history-trial";
 /** Author and committer of every commit. */
 const IDENTITY = "code-history <code-history@localhost>";
-/** Peak memory of a worker deminifying the biggest bundle (2.4 GB), plus
- * headroom. Workers have the process's heap limit, as V8 takes
- * --max-old-space-size for every thread. */
+/** Memory of a worker, with headroom: deminifying the biggest bundle alone
+ * peaks at 1.6 GB, and a worker in a build holds about 2.2 GB. Workers have
+ * the process's heap limit, as V8 takes --max-old-space-size for every
+ * thread. */
 const WORKER_BYTES = 3 * 2 ** 30;
 /** Tasks a worker is given at once: the one it runs, and the next, which
  * waits in its port, so that a worker that finishes while the main thread is
