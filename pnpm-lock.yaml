@@ -203,6 +203,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  esrecurse@4.3.0: a5d3bb47c409a92677e50d1e7c90ec32c083a412195735025d0bfb4cec6e06f6
+
 importers:
 
   .:
@@ -1649,10 +1652,10 @@ snapshots:
     dependencies:
       '@types/esrecurse': 4.3.1
       '@types/estree': 1.0.10
-      esrecurse: 4.3.0
+      esrecurse: 4.3.0(patch_hash=a5d3bb47c409a92677e50d1e7c90ec32c083a412195735025d0bfb4cec6e06f6)
       estraverse: 5.3.0
 
-  esrecurse@4.3.0:
+  esrecurse@4.3.0(patch_hash=a5d3bb47c409a92677e50d1e7c90ec32c083a412195735025d0bfb4cec6e06f6):
     dependencies:
       estraverse: 5.3.0
 

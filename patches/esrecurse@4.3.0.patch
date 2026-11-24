@@ -1,0 +1,33 @@
+diff --git a/esrecurse.js b/esrecurse.js
+index 15d57dfd0218f66036a7cb5c5fe8e18c26d82267..dd06cfeb83576f6571b67c5e6c27aecede2a44a1 100644
+--- a/esrecurse.js
++++ b/esrecurse.js
+@@ -37,13 +37,25 @@
+         return (nodeType === estraverse.Syntax.ObjectExpression || nodeType === estraverse.Syntax.ObjectPattern) && key === 'properties';
+     }
+ 
++    // Each childVisitorKeys option merged with estraverse's keys, as merging
++    // them anew for each Visitor is slow, and eslint-scope makes a Visitor for
++    // every pattern (every parameter, declarator, and assignment target).
++    var mergedVisitorKeys = new WeakMap();
++
+     function Visitor(visitor, options) {
+         options = options || {};
+ 
+         this.__visitor = visitor ||  this;
+-        this.__childVisitorKeys = options.childVisitorKeys
+-            ? Object.assign({}, estraverse.VisitorKeys, options.childVisitorKeys)
+-            : estraverse.VisitorKeys;
++        if (options.childVisitorKeys) {
++            var merged = mergedVisitorKeys.get(options.childVisitorKeys);
++            if (!merged) {
++                merged = Object.assign({}, estraverse.VisitorKeys, options.childVisitorKeys);
++                mergedVisitorKeys.set(options.childVisitorKeys, merged);
++            }
++            this.__childVisitorKeys = merged;
++        } else {
++            this.__childVisitorKeys = estraverse.VisitorKeys;
++        }
+         if (options.fallback === 'iteration') {
+             this.__fallback = Object.keys;
+         } else if (typeof options.fallback === 'function') {

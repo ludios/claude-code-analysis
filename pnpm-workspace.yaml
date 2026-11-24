@@ -1,0 +1,2 @@
+patchedDependencies:
+  esrecurse@4.3.0: patches/esrecurse@4.3.0.patch
