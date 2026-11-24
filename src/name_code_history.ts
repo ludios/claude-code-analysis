@@ -23,11 +23,12 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { configure, getConsoleSink, getLogger } from "@logtape/logtape";
 import { Visitor } from "oxc-parser";
+import type { Program } from "oxc-parser";
 import { A } from "ayy";
 import { append_names, load_names, normalized_name } from "./code_names.ts";
 import { binding_keys, prepare, unit_at, unit_index } from "./code_matching.ts";
 import { analyze, format_code, is_usable_name, parse, rename, resolve_names } from "./deminify.ts";
-import type { Analysis, SourceType, Unit } from "./deminify.ts";
+import type { Analysis, Unit } from "./deminify.ts";
 import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
 
 const MODEL  = "claude-sonnet-5-5";
@@ -168,12 +169,10 @@ function system_prompt(description: string, prefix: string): string {
 }
 
 /**
- * @param text rendered code
- * @param source_type how the host runs it
- * @param path its path, for error messages
+ * @param program the syntax tree of rendered code
  * @returns where its long strings and its template literals are (see Rendered)
  */
-function literals(text: string, source_type: SourceType, path: string): Pick<Rendered, "long_strings" | "templates"> {
+function literals(program: Program): Pick<Rendered, "long_strings" | "templates"> {
 	const long_strings: [number, number][] = [];
 	const templates: [number, number][] = [];
 	new Visitor({
@@ -191,7 +190,7 @@ function literals(text: string, source_type: SourceType, path: string): Pick<Ren
 		TemplateLiteral(node) {
 			templates.push([node.start, node.end]);
 		},
-	}).visit(parse(text, source_type, path));
+	}).visit(program);
 	const outermost: [number, number][] = [];
 	for (const range of templates.toSorted((a, b) => a[0] - b[0])) {
 		if (outermost.length === 0 || range[0] >= outermost.at(-1)![1]) {
@@ -213,7 +212,8 @@ async function render(analysis: Analysis, path: string, prefix: string): Promise
 	const resolved = resolve_names(analysis, placeholders, placeholders.map(() => true));
 	A(resolved.every((name, id) => name === placeholders[id]), () => `${path}: a placeholder is a global's name`);
 	const text = await format_code(rename(analysis, placeholders), path);
-	const rendered = analyze(text, analysis.source_type, `${path} (rendered)`);
+	const program  = parse(text, analysis.source_type, `${path} (rendered)`);
+	const rendered = analyze(text, analysis.source_type, `${path} (rendered)`, program);
 	const id_of = new Map(placeholders.map((name, id) => [name, id]));
 	const declared_at = new Int32Array(analysis.bindings.length).fill(-1);
 	const starts: number[][] = analysis.bindings.map(() => []);
@@ -224,7 +224,7 @@ async function render(analysis: Analysis, path: string, prefix: string): Promise
 		starts[id] = binding.starts;
 	}
 	A(!declared_at.includes(-1), () => `${path}: a binding lost its placeholder`);
-	const { long_strings, templates } = literals(text, analysis.source_type, path);
+	const { long_strings, templates } = literals(program);
 	return { text, units: rendered.units, declared_at, starts, long_strings, templates };
 }
 
