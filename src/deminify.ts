@@ -10,7 +10,7 @@
 import { analyze as analyze_scopes } from "eslint-scope";
 import type { Scope as EslintScope, Variable } from "eslint-scope";
 import { parseSync, visitorKeys } from "oxc-parser";
-import type { Program } from "oxc-parser";
+import type { ParserOptions, Program } from "oxc-parser";
 import { format } from "oxfmt";
 import { A } from "ayy";
 
@@ -142,9 +142,11 @@ interface Node {
  * @returns the syntax tree, without parenthesized-expression nodes
  */
 export function parse(code: string, source_type: SourceType, label: string): Program {
-	// Raw transfer gives the same tree as the JSON-based default, which a
-	// bundle's JSON.parse made 4 to 5 times slower.
-	const result = parseSync(label, code, { lang: "js", sourceType: source_type, preserveParens: false, range: true, showSemanticErrors: true, experimentalRawTransfer: true });
+	// Raw transfer, which ParserOptions leaves out as experimental, gives the
+	// same tree as the JSON-based default, which a bundle's JSON.parse made 4
+	// to 5 times slower.
+	const options: ParserOptions & { experimentalRawTransfer: boolean } = { lang: "js", sourceType: source_type, preserveParens: false, range: true, showSemanticErrors: true, experimentalRawTransfer: true };
+	const result = parseSync(label, code, options);
 	A.eq(result.errors.length, 0, () => `${label}: parse errors: ${result.errors.slice(0, 3).map((e) => e.message).join("; ")}`);
 	return result.program;
 }
