@@ -1,14 +1,16 @@
 diff --git a/esrecurse.js b/esrecurse.js
-index 15d57dfd0218f66036a7cb5c5fe8e18c26d82267..dd06cfeb83576f6571b67c5e6c27aecede2a44a1 100644
+index 15d57dfd0218f66036a7cb5c5fe8e18c26d82267..56ff92ba72c863a4c80a1e0553b94feea71f6239 100644
 --- a/esrecurse.js
 +++ b/esrecurse.js
-@@ -37,13 +37,25 @@
+@@ -37,13 +37,27 @@
          return (nodeType === estraverse.Syntax.ObjectExpression || nodeType === estraverse.Syntax.ObjectPattern) && key === 'properties';
      }
  
-+    // Each childVisitorKeys option merged with estraverse's keys, as merging
-+    // them anew for each Visitor is slow, and eslint-scope makes a Visitor for
-+    // every pattern (every parameter, declarator, and assignment target).
++    // Each childVisitorKeys option merged with estraverse's keys, by the
++    // option's object, as merging them anew for each Visitor is slow:
++    // eslint-scope makes a Visitor for each pattern it meets, such as a
++    // parameter, a declarator's name, or a name that `=` assigns to. Neither
++    // the option's object nor estraverse's keys may change once merged.
 +    var mergedVisitorKeys = new WeakMap();
 +
      function Visitor(visitor, options) {
