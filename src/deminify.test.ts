@@ -153,6 +153,13 @@ describe("refusals", () => {
 		expect(() => analysis_of(code, "module")).toThrow(message);
 	});
 
+	test.each([
+		["deeply nested code", `var a=${"[".repeat(3000)}1${"]".repeat(3000)};`],
+		["a long statement list", `var a;${";".repeat(130000)}`],
+	])("analyzes %s, which raw transfer can't parse", (_, code) => {
+		expect(analysis_of(code).bindings).toHaveLength(1);
+	});
+
 	test("allows an async generator nested in a block of sloppy code", () => {
 		expect(() => analysis_of("if(x){async function*f(){}}")).not.toThrow();
 	});

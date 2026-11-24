@@ -9,7 +9,7 @@
 
 import { analyze as analyze_scopes } from "eslint-scope";
 import type { Scope as EslintScope, Variable } from "eslint-scope";
-import { parseSync, visitorKeys } from "oxc-parser";
+import { parseSync, rawTransferSupported, visitorKeys } from "oxc-parser";
 import type { ParserOptions, Program } from "oxc-parser";
 import { format } from "oxfmt";
 import { A } from "ayy";
@@ -142,11 +142,22 @@ interface Node {
  * @returns the syntax tree, without parenthesized-expression nodes
  */
 export function parse(code: string, source_type: SourceType, label: string): Program {
-	// Raw transfer, which ParserOptions leaves out as experimental, gives the
-	// same tree as the JSON-based default, which a bundle's JSON.parse made 4
-	// to 5 times slower.
-	const options: ParserOptions & { experimentalRawTransfer: boolean } = { lang: "js", sourceType: source_type, preserveParens: false, range: true, showSemanticErrors: true, experimentalRawTransfer: true };
-	const result = parseSync(label, code, options);
+	const options: ParserOptions = { lang: "js", sourceType: source_type, preserveParens: false, range: true, showSemanticErrors: true };
+	let result: ReturnType<typeof parseSync>;
+	try {
+		// Raw transfer gives the same tree as the default, 4 to 5 times faster,
+		// as the default has Rust write the tree as JSON for JSON.parse().
+		// ParserOptions leaves the option out, as it is experimental.
+		const raw: ParserOptions & { experimentalRawTransfer: boolean } = { ...options, experimentalRawTransfer: rawTransferSupported() };
+		result = parseSync(label, code, raw);
+	} catch (error) {
+		// Raw transfer overflows the stack on deeply nested code or long
+		// statement lists, and fails where it can't reserve its 6 GiB buffer.
+		if (!(error instanceof RangeError)) {
+			throw error;
+		}
+		result = parseSync(label, code, options);
+	}
 	A.eq(result.errors.length, 0, () => `${label}: parse errors: ${result.errors.slice(0, 3).map((e) => e.message).join("; ")}`);
 	return result.program;
 }
@@ -458,10 +469,12 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
  * @param code source text of a whole bundle
  * @param source_type how the host runs the file
  * @param label for error messages, e.g. the file's path
- * @param program its syntax tree from parse(), which analyzing leaves as it is
+ * @param program its syntax tree, if parse() made it already; analyzing
+ * doesn't change it
  * @returns its scopes and bindings, and what renaming them must take care of
  */
 export function analyze(code: string, source_type: SourceType, label: string, program: Program = parse(code, source_type, label)): Analysis {
+	A.eq(program.end, code.length, () => `${label}: the syntax tree is of other code`);
 	const { shorthand_starts, exports, shorthand_export_starts } = inspect_program(program, source_type, label);
 	const manager = analyze_scopes(program as never, {
 		ecmaVersion:      2025,
@@ -768,7 +781,7 @@ function logical_operands(node: Node): Node[] {
  */
 export function verify_renaming(original: Analysis, renamed_code: string, names: readonly string[], label: string): void {
 	const b_program = parse(renamed_code, original.source_type, `${label} (renamed)`);
-	const renamed = analyze(renamed_code, original.source_type, `${label} (renamed)`, b_program);
+	const renamed   = analyze(renamed_code, original.source_type, `${label} (renamed)`, b_program);
 	A.eq(renamed.bindings.length, original.bindings.length, () => `${label}: binding count changed`);
 	const a_program = parse(original.code, original.source_type, label);
 	// For each binding of the original, the binding of the renamed file that it became.
