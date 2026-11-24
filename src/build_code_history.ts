@@ -35,7 +35,7 @@ import { A } from "ayy";
 import { binding_keys, match_bindings } from "./code_matching.ts";
 import { load_names } from "./code_names.ts";
 import type { Prepared } from "./code_matching.ts";
-import type { Task, TaskResult } from "./code_history_worker.ts";
+import type { Reply, Task, TaskResult } from "./code_history_worker.ts";
 import { is_usable_name, renamable, resolve_names } from "./deminify.ts";
 import type { Analysis, BindingKind } from "./deminify.ts";
 import { BUNDLES, load_versions, read_files } from "./extension_versions.ts";
@@ -119,9 +119,13 @@ class WorkerPool {
 		this.size = size;
 		for (let i = 0; i < size; i++) {
 			const worker: PoolWorker = { thread: new Worker(new URL("./code_history_worker.ts", import.meta.url)), given: [] };
-			worker.thread.on("message", (message: { ok: true, result: TaskResult } | { ok: false, error: string }) => {
+			worker.thread.on("message", (message: Reply) => {
 				const pending = worker.given.shift();
-				A(pending !== undefined, "a worker answered a task it wasn't given");
+				if (pending === undefined) {
+					// A worker that dies after replying can have its tasks failed first.
+					A(this.#failure !== undefined, "a worker answered a task it wasn't given");
+					return;
+				}
 				if (message.ok) {
 					pending.resolve(message.result);
 				} else {
@@ -137,7 +141,8 @@ class WorkerPool {
 
 	/**
 	 * @param task what to do
-	 * @returns the task's result, once a worker is free and has done it
+	 * @returns the task's result, once a worker has done it, after the task
+	 * that the worker was given before it, if any
 	 */
 	run<T extends TaskResult>(task: Task): Promise<T> {
 		return new Promise<T>((resolve, reject) => {

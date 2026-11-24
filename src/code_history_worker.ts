@@ -19,6 +19,9 @@ export type Task =
 
 export type TaskResult = Prepared | Analysis | string;
 
+/** The worker's reply to a task. */
+export type Reply = { ok: true, result: TaskResult } | { ok: false, error: string };
+
 /**
  * @param task what to do
  * @returns its result
@@ -41,12 +44,32 @@ async function run(task: Task): Promise<TaskResult> {
 	}
 }
 
-/** The tasks given so far, done one at a time, in order, so that the worker
- * holds one task's memory at once; it never rejects. */
+/**
+ * @param error what was thrown
+ * @returns it, as text for the main thread
+ */
+function describe(error: unknown): string {
+	return error instanceof Error ? error.stack ?? error.message : String(error);
+}
+
+/** The tasks given so far, done one at a time, in order. Each gets one
+ * reply, as the pool takes the worker's replies to be to its tasks in
+ * order; should not even an error reply go out, the chain rejects, which
+ * kills the worker. */
 let done: Promise<void> = Promise.resolve();
 parentPort!.on("message", (task: Task) => {
-	done = done.then(() => run(task)).then(
-		(result) => parentPort!.postMessage({ ok: true, result }),
-		(error: unknown) => parentPort!.postMessage({ ok: false, error: error instanceof Error ? error.stack ?? error.message : String(error) }),
-	);
+	done = done.then(async () => {
+		let reply: Reply;
+		try {
+			reply = { ok: true, result: await run(task) };
+		} catch (error) {
+			reply = { ok: false, error: describe(error) };
+		}
+		try {
+			parentPort!.postMessage(reply);
+		} catch (error) {
+			// e.g. a result too big to clone
+			parentPort!.postMessage({ ok: false, error: `the result couldn't be sent: ${describe(error)}` } satisfies Reply);
+		}
+	});
 });
