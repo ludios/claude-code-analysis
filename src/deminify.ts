@@ -458,10 +458,10 @@ function add_private_names(program: Program, scopes: Scope[], bindings: Binding[
  * @param code source text of a whole bundle
  * @param source_type how the host runs the file
  * @param label for error messages, e.g. the file's path
+ * @param program its syntax tree from parse(), which analyzing leaves as it is
  * @returns its scopes and bindings, and what renaming them must take care of
  */
-export function analyze(code: string, source_type: SourceType, label: string): Analysis {
-	const program = parse(code, source_type, label);
+export function analyze(code: string, source_type: SourceType, label: string, program: Program = parse(code, source_type, label)): Analysis {
 	const { shorthand_starts, exports, shorthand_export_starts } = inspect_program(program, source_type, label);
 	const manager = analyze_scopes(program as never, {
 		ecmaVersion:      2025,
@@ -767,13 +767,13 @@ function logical_operands(node: Node): Node[] {
  * @param label for error messages
  */
 export function verify_renaming(original: Analysis, renamed_code: string, names: readonly string[], label: string): void {
-	const renamed = analyze(renamed_code, original.source_type, `${label} (renamed)`);
+	const b_program = parse(renamed_code, original.source_type, `${label} (renamed)`);
+	const renamed = analyze(renamed_code, original.source_type, `${label} (renamed)`, b_program);
 	A.eq(renamed.bindings.length, original.bindings.length, () => `${label}: binding count changed`);
-	const a_program = parse(original.code, original.source_type, label) as unknown as Node;
-	const b_program = parse(renamed_code, original.source_type, `${label} (renamed)`) as unknown as Node;
+	const a_program = parse(original.code, original.source_type, label);
 	// For each binding of the original, the binding of the renamed file that it became.
 	const became = new Int32Array(original.bindings.length).fill(-1);
-	const stack: [Node, Node, Node | null, string][] = [[a_program, b_program, null, ""]];
+	const stack: [Node, Node, Node | null, string][] = [[a_program as unknown as Node, b_program as unknown as Node, null, ""]];
 	while (stack.length > 0) {
 		const [a, b, parent, key] = stack.pop()!;
 		const where = () => `${label}: at original offset ${a.start} (${a.type})`;
