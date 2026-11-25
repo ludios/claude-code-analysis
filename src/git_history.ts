@@ -25,8 +25,9 @@ export interface HistoryCommit {
 	message: string;
 	/** Author and committer time, in whole seconds since the Unix epoch. */
 	time: number;
-	/** The commit's whole tree: file contents by path. */
-	files: ReadonlyMap<string, string>;
+	/** The commit's whole tree, by path: each file's content, or the ID of a
+	 * blob with its content that the repository has already. */
+	files: ReadonlyMap<string, string | { blob: string }>;
 }
 
 /**
@@ -63,6 +64,16 @@ export class HistoryWriter {
 	}
 
 	/**
+	 * Creates the repository, unless it exists.
+	 * @param dir where the repository goes
+	 */
+	static async init(dir: string): Promise<void> {
+		A(!existsSync(dir) || existsSync(join(dir, ".git")), () => `${dir} is not a git repository; not importing into it`);
+		// Unlike --initial-branch, this doesn't warn when the repository exists already.
+		await exec_file("git", ["-c", "init.defaultBranch=main", "init", "--quiet", dir]);
+	}
+
+	/**
 	 * Creates the repository if needed. close() deletes the tags of snapshots
 	 * that the history no longer has.
 	 * @param dir where the repository goes
@@ -71,9 +82,7 @@ export class HistoryWriter {
 	 * @returns a writer for the history's commits
 	 */
 	static async open(dir: string, identity: string, tags: readonly string[]): Promise<HistoryWriter> {
-		A(!existsSync(dir) || existsSync(join(dir, ".git")), () => `${dir} is not a git repository; not importing into it`);
-		// Unlike --initial-branch, this doesn't warn when the repository exists already.
-		await exec_file("git", ["-c", "init.defaultBranch=main", "init", "--quiet", dir]);
+		await HistoryWriter.init(dir);
 		const keep = new Set(tags);
 		const { stdout } = await exec_file("git", ["-C", dir, "for-each-ref", "--format=%(refname:strip=2)", "refs/tags"]);
 		const stale = stdout.split("\n").filter((tag) => tag !== "" && !keep.has(tag));
@@ -95,7 +104,12 @@ export class HistoryWriter {
 		for (const [path, content] of commit.files) {
 			// fast-import takes these unquoted, except with a newline or a leading quote
 			A(/^[^\n"][^\n]*$/.test(path), () => `${commit.tag}: path ${JSON.stringify(path)} needs quoting`);
-			chunks.push(Buffer.from(`M 100644 inline ${path}\n`), data_command(content));
+			if (typeof content === "string") {
+				chunks.push(Buffer.from(`M 100644 inline ${path}\n`), data_command(content));
+			} else {
+				A(/^[0-9a-f]{40}$/.test(content.blob), () => `${commit.tag}: ${path}: ${content.blob} is not a blob ID`);
+				chunks.push(Buffer.from(`M 100644 ${content.blob} ${path}\n`));
+			}
 		}
 		chunks.push(Buffer.from(`\nreset refs/tags/${commit.tag}\nfrom :${mark}\n\n`));
 		if (!this.#importer.stdin.write(Buffer.concat(chunks))) {
