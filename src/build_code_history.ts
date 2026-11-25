@@ -194,10 +194,11 @@ class WorkerPool {
 /**
  * Starts tasks for the versions in a window ahead of the one being worked
  * on, so that workers stay busy.
- * @param versions every version
+ * @param versions the versions to work on, in order
  * @param lookahead how many versions the window has beyond the one being worked on
- * @param start begins the work for a version, given it and its index
- * @returns a function to get a version's result, which starts the window's next version
+ * @param start begins the work for a version, given it and its index in `versions`
+ * @returns a function to get the result for the version at an index, which
+ * starts the versions that the window now takes in
  */
 function prefetching<T>(versions: readonly Version[], lookahead: number, start: (version: Version, v: number) => Promise<T>): (v: number) => Promise<T> {
 	/** Results not yet taken, by version index; taken ones are let go, to be collected. */
@@ -225,15 +226,18 @@ function prefetching<T>(versions: readonly Version[], lookahead: number, start: 
  * @param versions every version, oldest first
  * @param cache what the last build kept, whose tables this replaces
  * @param pool workers
- * @returns for each bundle path, its identity table
+ * @returns for each bundle path, its identity table; and how many versions
+ * this matched, which is 0 if the cache covered them all
  */
-async function assign_identities(versions: readonly Version[], cache: Cache, pool: WorkerPool): Promise<Map<string, IdentityTable>> {
+async function assign_identities(versions: readonly Version[], cache: Cache, pool: WorkerPool): Promise<{ tables: Map<string, IdentityTable>, matched: number }> {
 	const listed = versions.map((version) => version_key(version.version, version.vsix_file));
 	const reused = cache.versions.every((key, v) => key === listed[v]) ? cache.versions.length : 0;
 	log.info(`identities: ${reused} of ${versions.length} versions from the cache`);
 	const tables = new Map<string, IdentityTable>();
 	/** For each bundle path, the last version so far that has it: its index, and its preparation. */
 	const previous = new Map<string, { v: number, prepared: Promise<Prepared> }>();
+	/** The files of the last cached versions that have the bundles, read once each. */
+	const cached_files = new Map<number, Promise<Map<string, string>>>();
 	for (const [path, source_type] of BUNDLES) {
 		const cached = cache.tables.get(path);
 		A(reused === 0 || cached !== undefined, () => `the cache has no identities for ${path}`);
@@ -242,7 +246,12 @@ async function assign_identities(versions: readonly Version[], cache: Cache, poo
 		const v = table.per_version.findLastIndex((identities) => identities !== undefined);
 		if (v !== -1 && reused < versions.length) {
 			const label = `${versions[v]!.version}/${path}`;
-			const prepared = read_files(versions[v]!).then((files) => pool.run<Prepared>({ kind: "prepare", code: files.get(path)!, source_type, label }));
+			let files = cached_files.get(v);
+			if (files === undefined) {
+				files = read_files(versions[v]!);
+				cached_files.set(v, files);
+			}
+			const prepared = files.then((read) => pool.run<Prepared>({ kind: "prepare", code: read.get(path)!, source_type, label }));
 			// A failure surfaces when the next version of the bundle awaits it.
 			prepared.catch(() => {});
 			previous.set(path, { v, prepared });
@@ -306,7 +315,7 @@ async function assign_identities(versions: readonly Version[], cache: Cache, poo
 	}
 	cache.versions = listed;
 	cache.tables   = tables;
-	return tables;
+	return { tables, matched: versions.length - reused };
 }
 
 /**
@@ -338,28 +347,31 @@ function name_identities(table: IdentityTable, given: ReadonlyMap<string, string
 interface ReadAhead {
 	files: Map<string, string>;
 	/**
-	 * @param path a bundle's path
+	 * @param path the path of a bundle that the version has
 	 * @returns its analysis, which this begins unless begun already
 	 */
 	analysis: (path: string) => Promise<Analysis>;
 }
 
 /**
- * The third pass: renames and commits each version. A file whose output the
- * cache has, made from the same input, keeps it: for a bundle, the input is
- * the names wanted for its bindings.
+ * The third pass: renames and commits each version. A bundle or stylesheet
+ * whose output the cache has, made from the same input, keeps it: for a
+ * bundle, the input is the names wanted for its bindings.
  * @param versions every version, oldest first
  * @param tables for each bundle path, its identities
- * @param cache what the last build kept, whose outputs this replaces with this build's
+ * @param cache what the last build kept, whose outputs and head this replaces with this build's
  * @param pool workers
- * @param writer where the history goes
+ * @param writer where the history goes, which this closes
  */
 async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, cache: Cache, pool: WorkerPool, writer: HistoryWriter): Promise<void> {
 	// As in assign_identities, though a version is 2 to 8 tasks here
 	const lookahead = Math.min(pool.size, MAX_LOOKAHEAD);
-	/** For each bundle path, the last version to analyze in advance, past which
-	 * a bundle with a cached output is analyzed only if the output doesn't do. */
+	/** For each bundle path, the last version whose bundle to analyze as soon
+	 * as it is read, even where the cache has an output for it; past that, such
+	 * a bundle is analyzed once its input turns out to differ from the output's. */
 	const eager_until = new Map<string, number>();
+	/** The versions read ahead and not yet taken, by index. */
+	const read_ahead = new Map<number, ReadAhead>();
 	const next = prefetching(versions, lookahead, async (version, v): Promise<ReadAhead> => {
 		const files = await read_files(version);
 		const begun = new Map<string, Promise<Analysis>>();
@@ -378,7 +390,9 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 				void analysis(path);
 			}
 		}
-		return { files, analysis };
+		const entry = { files, analysis };
+		read_ahead.set(v, entry);
+		return entry;
 	});
 	/** This build's outputs, by output_key(). */
 	const outputs = new Map<string, OutputRecord>();
@@ -393,63 +407,90 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 		}
 		const version = versions[v]!;
 		const { files, analysis } = await next(v);
+		read_ahead.delete(v);
 		const tree = new Map<string, Promise<string | { blob: string }>>();
-		for (const [path, text] of files) {
-			const label  = `${version.version}/${path}`;
-			const key    = output_key(version.vsix_file, path);
-			const cached = cache.outputs.get(key);
-			const table  = tables.get(path);
-			if (table === undefined) {
-				if (!path.endsWith(".css")) {
-					tree.set(path, Promise.resolve(text));
-					continue;
-				}
-				const input = digest([text]);
-				if (cached?.input === input) {
-					outputs.set(key, cached);
-					reused++;
-					tree.set(path, Promise.resolve({ blob: cached.blob }));
-					continue;
-				}
-				tree.set(path, pool.run<string>({ kind: "format_css", code: text, label }).then((output) => {
-					outputs.set(key, { input, blob: blob_id(output), renamed: [] });
-					return output;
-				}));
-				continue;
-			}
+		/**
+		 * @param path a file's path
+		 * @param output its output, whose failure surfaces where the commit awaits it
+		 */
+		const add = (path: string, output: Promise<string | { blob: string }>) => {
+			output.catch(() => {});
+			tree.set(path, output);
+		};
+		/**
+		 * @param key the output's output_key()
+		 * @param record the cache's record of it, which this build keeps
+		 * @returns the output, as a blob the history has
+		 */
+		const reuse = (key: string, record: OutputRecord) => {
+			outputs.set(key, record);
+			reused++;
+			return Promise.resolve({ blob: record.blob });
+		};
+		// Each bundle's input, with every analysis needed begun before any is awaited
+		const bundles = [...tables].filter(([path]) => files.has(path)).map(([path, table]) => {
 			const identities = table.per_version[v]!;
 			const had = last_names.get(path)!;
 			const wanted = Array.from(identities, (identity) => had.get(identity) ?? table.names[identity]!);
 			const kept   = Array.from(identities, (identity) => had.has(identity));
 			const input  = digest([...wanted, kept.map((k) => k ? "1" : "0").join("")]);
+			const key    = output_key(version.vsix_file, path);
+			const cached = cache.outputs.get(key);
+			if (cached?.input !== input) {
+				void analysis(path);
+				// The versions after one whose input changed are likely to change too.
+				eager_until.set(path, v + (2 * lookahead));
+				for (const [ahead, entry] of read_ahead) {
+					if (ahead > v && entry.files.has(path)) {
+						void entry.analysis(path);
+					}
+				}
+			}
+			return { path, identities, had, wanted, kept, input, key, cached };
+		});
+		for (const { path, identities, had, wanted, kept, input, key, cached } of bundles) {
 			let names: string[];
 			if (cached?.input === input) {
 				names = wanted.slice();
 				for (const [id, name] of cached.renamed) {
 					names[id] = name;
 				}
-				outputs.set(key, cached);
-				reused++;
-				tree.set(path, Promise.resolve({ blob: cached.blob }));
+				add(path, reuse(key, cached));
 			} else {
-				// Versions after one whose names changed are likely to change too.
-				eager_until.set(path, v + (2 * lookahead));
+				const label = `${version.version}/${path}`;
 				const analyzed = await analysis(path);
 				A.eq(identities.length, analyzed.bindings.length, () => `${label}: binding count differs between passes`);
 				names = resolve_names(analyzed, wanted, kept);
 				const renamed = names.flatMap((name, id): [number, string][] => name === wanted[id] ? [] : [[id, name]]);
 				// Only what renaming takes of the analysis, which is much quicker to send
-				tree.set(path, pool.run<string>({ kind: "emit", analysis: renamable(analyzed), names, label }).then((output) => {
+				add(path, pool.run<string>({ kind: "emit", analysis: renamable(analyzed), names, label }).then((output) => {
 					outputs.set(key, { input, blob: blob_id(output), renamed });
 					return output;
 				}));
 			}
 			identities.forEach((identity, id) => had.set(identity, names[id]!));
 		}
+		for (const [path, text] of files) {
+			if (tables.has(path)) {
+				continue;
+			}
+			if (!/\.css$/i.test(path)) {
+				add(path, Promise.resolve(text));
+				continue;
+			}
+			const input  = digest([text]);
+			const key    = output_key(version.vsix_file, path);
+			const cached = cache.outputs.get(key);
+			add(path, cached?.input === input ? reuse(key, cached) : pool.run<string>({ kind: "format_css", code: text, label: `${version.version}/${path}` }).then((output) => {
+				outputs.set(key, { input, blob: blob_id(output), renamed: [] });
+				return output;
+			}));
+		}
 		const files_done = (async () => new Map(await Promise.all([...tree].map(async ([path, output]) => [path, await output] as const))))();
 		files_done.catch(() => {});
 		committed = committed.then(async () => {
-			await writer.commit({ tag: version.version, message: `${version.version}\n\nFrom ${version.vsix_file}\n`, time: version.time, files: await files_done });
+			const done = await files_done;
+			await writer.commit({ tag: version.version, message: `${version.version}\n\nFrom ${version.vsix_file}\n`, time: version.time, files: done });
 			log.info(`${version.version}: sent to git`);
 		});
 		// A failure surfaces where the loop or the end awaits it.
@@ -486,12 +527,14 @@ async function main(): Promise<void> {
 	log.info(`${versions.length} versions from ${versions[0]!.version} to ${versions.at(-1)!.version}, ${workers} workers, into ${output_dir}`);
 	await HistoryWriter.init(output_dir);
 	const cache = await load_cache(output_dir);
-	const pool = new WorkerPool(workers);
+	const given = await load_names();
+	const pool  = new WorkerPool(workers);
 	try {
-		const identity_tables = await assign_identities(versions, cache, pool);
-		// So that a build that fails in the third pass needn't redo the first
-		await save_cache(output_dir, cache);
-		const given = await load_names();
+		const { tables: identity_tables, matched } = await assign_identities(versions, cache, pool);
+		if (matched > 0) {
+			// So that a build that fails in the third pass needn't redo the first
+			await save_cache(output_dir, cache);
+		}
 		const tables = new Map<string, Identities>();
 		for (const [path, identity_table] of identity_tables) {
 			const table = name_identities(identity_table, given);
