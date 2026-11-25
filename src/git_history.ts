@@ -25,8 +25,9 @@ export interface HistoryCommit {
 	message: string;
 	/** Author and committer time, in whole seconds since the Unix epoch. */
 	time: number;
-	/** The commit's whole tree, by path: each file's content, or the ID of a
-	 * blob with its content that the repository has already. */
+	/** The commit's whole tree, by path: each file's content, or `{blob}`
+	 * with the (SHA-1, hexadecimal) ID of a blob with its content that the
+	 * repository has already. */
 	files: ReadonlyMap<string, string | { blob: string }>;
 }
 
@@ -69,8 +70,10 @@ export class HistoryWriter {
 	 */
 	static async init(dir: string): Promise<void> {
 		A(!existsSync(dir) || existsSync(join(dir, ".git")), () => `${dir} is not a git repository; not importing into it`);
-		// Unlike --initial-branch, this doesn't warn when the repository exists already.
-		await exec_file("git", ["-c", "init.defaultBranch=main", "init", "--quiet", dir]);
+		// Unlike --initial-branch, this doesn't warn when the repository exists
+		// already. Object IDs are SHA-1, as for HistoryCommit.files, whatever
+		// git's default.
+		await exec_file("git", ["-c", "init.defaultBranch=main", "init", "--quiet", "--object-format=sha1", dir]);
 	}
 
 	/**
@@ -118,9 +121,12 @@ export class HistoryWriter {
 		}
 	}
 
-	/** Waits for git to finish writing, deletes stale tags, checks out main,
-	 * and drops the objects of the histories main had before. */
-	async close(): Promise<void> {
+	/**
+	 * Waits for git to finish writing, deletes stale tags, checks out main,
+	 * and drops the objects of the histories main had before.
+	 * @returns the commit that main points at
+	 */
+	async close(): Promise<string> {
 		this.#importer.stdin.end("done\n");
 		const [code] = await this.#exited;
 		A.eq(code, 0, () => `git fast-import into ${this.#dir} failed`);
@@ -134,5 +140,7 @@ export class HistoryWriter {
 		// Each rewrite of main would otherwise stay reachable from the reflogs.
 		await exec_file("git", ["-C", this.#dir, "reflog", "expire", "--expire=now", "refs/heads/main", "HEAD"]);
 		await exec_file("git", ["-C", this.#dir, "gc", "--prune=now", "--quiet"]);
+		const { stdout } = await exec_file("git", ["-C", this.#dir, "rev-parse", "--verify", "refs/heads/main^{commit}"]);
+		return stdout.trim();
 	}
 }
