@@ -1,10 +1,10 @@
-// What a build of code-history keeps, in its repository's .git directory, for
+// What a build of code-history keeps, in its repository's git directory, for
 // the next build of that history: the first pass's identity tables, which a
-// build of the same versions and more extends, and each file's output in each
-// version, which a build reuses where the output's input is the same. A
-// change to the code that builds the history, to its dependencies, or to
-// Node.js discards it all, and a history that has changed since discards the
-// outputs.
+// build of the same versions and more extends, and the outputs of the
+// bundles and stylesheets in each version, which a build reuses where the
+// output's input is the same. A change to the code that builds the history,
+// to its locked dependencies, or to Node.js discards it all, and a main that
+// has moved since discards the outputs.
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,8 +18,9 @@ import { A } from "ayy";
 import type { BindingKind } from "./deminify.ts";
 
 /** Files whose contents decide what build_code_history.ts makes of its
- * input: the modules it imports, directly or not (which a test checks), the
- * locked dependencies, and their patches. */
+ * input: the modules it imports, directly or not (which a test checks), and
+ * the lockfile, which has the dependencies' versions and their patches'
+ * digests. */
 export const SOURCES = [
 	"src/build_code_history.ts",
 	"src/code_history_cache.ts",
@@ -31,7 +32,6 @@ export const SOURCES = [
 	"src/git_history.ts",
 	"src/zip.ts",
 	"pnpm-lock.yaml",
-	"patches/esrecurse@4.3.0.patch",
 ];
 /** The cache's file in the repository's .git directory. */
 const CACHE_FILE = "code-history-cache";
@@ -58,16 +58,24 @@ export interface IdentityTable {
 
 /** A file's output in one version. */
 export interface OutputRecord {
-	/** A digest of what decides the output, besides the file's text. */
+	/** A digest of what decides the output, besides the package and path:
+	 * for a stylesheet, its text; for a bundle, the names wanted for its
+	 * bindings, and which of them the bindings had before. */
 	input: string;
 	/** The output's git blob ID. */
 	blob: string;
 	/** For a bundle, each binding whose name differs from the one wanted for
-	 * it, with the name: [binding, name]. */
+	 * it, with the name: [index of the binding in the bundle's analysis,
+	 * name]; for a stylesheet, none. */
 	renamed: [number, string][];
 }
 
 export interface Cache {
+	/** The digest of SOURCES and Node.js's version as the build began, which
+	 * is what the cache is for, even if a file changes during the build. */
+	sources: string;
+	/** The commit that the history's main points at, which has each output. */
+	head: string | undefined;
 	/** The versions that `tables` cover, oldest first, each as version_key() gives it. */
 	versions: string[];
 	/** For each bundle path, its identity table. */
@@ -78,9 +86,7 @@ export interface Cache {
 
 /** The cache as stored. */
 interface Stored {
-	/** The digest of SOURCES and Node.js's version that the cache is for. */
 	sources: string;
-	/** The commit that main pointed at when the cache was saved. */
 	head: string | undefined;
 	versions: string[];
 	/** IdentityTable, with per_version delta-encoded (see delta_encode). */
@@ -108,7 +114,8 @@ export function output_key(vsix_file: string, path: string): string {
 
 /**
  * @param parts strings that decide something
- * @returns a digest of them, which differs for different lists of strings
+ * @returns a digest of them, of each one's UTF-8 and its length, so that
+ * the boundaries between them count
  */
 export function digest(parts: readonly string[]): string {
 	const hash = createHash("sha256");
@@ -157,14 +164,30 @@ async function sources_digest(): Promise<string> {
 
 /**
  * @param repo a git repository
- * @returns the commit that its main branch points at, if it has one
+ * @returns the commit that its main branch points at, if it has a main
  */
 async function head_of(repo: string): Promise<string | undefined> {
+	let result: { stdout: string };
 	try {
-		return (await exec_file("git", ["-C", repo, "rev-parse", "--verify", "--quiet", "main^{commit}"])).stdout.trim();
-	} catch {
-		return undefined;
+		result = await exec_file("git", ["-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/main^{commit}"]);
+	} catch (error) {
+		// With --quiet, only a missing main gives exit code 1 and no output.
+		const { code, stdout } = error as { code?: unknown, stdout?: unknown };
+		if (code === 1 && stdout === "") {
+			return undefined;
+		}
+		throw error;
 	}
+	return result.stdout.trim();
+}
+
+/**
+ * @param repo a git repository
+ * @returns the path of the cache's file in it
+ */
+async function cache_path(repo: string): Promise<string> {
+	const { stdout } = await exec_file("git", ["-C", repo, "rev-parse", "--absolute-git-dir"]);
+	return join(stdout.trim(), CACHE_FILE);
 }
 
 /**
@@ -182,45 +205,58 @@ function map_per_version(table: IdentityTable, transform: (identities: Int32Arra
  * use it
  */
 export async function load_cache(repo: string): Promise<Cache> {
-	const empty: Cache = { versions: [], tables: new Map(), outputs: new Map() };
-	let stored: Stored;
+	const sources = await sources_digest();
+	const head = await head_of(repo);
+	const empty: Cache = { sources, head, versions: [], tables: new Map(), outputs: new Map() };
+	let bytes: Buffer;
 	try {
-		stored = deserialize(zstdDecompressSync(await readFile(join(repo, ".git", CACHE_FILE)))) as Stored;
+		bytes = await readFile(await cache_path(repo));
 	} catch (error) {
-		log.info(`${repo}: no cache to use: ${error instanceof Error ? error.message : String(error)}`);
+		if ((error as { code?: unknown }).code !== "ENOENT") {
+			throw error;
+		}
+		log.info(`${repo}: no cache yet`);
 		return empty;
 	}
-	if (stored.sources !== await sources_digest()) {
+	let stored: Stored;
+	try {
+		stored = deserialize(zstdDecompressSync(bytes)) as Stored;
+	} catch (error) {
+		log.warn(`${repo}: not using the cache, which is damaged: ${error instanceof Error ? error.message : String(error)}`);
+		return empty;
+	}
+	if (stored.sources !== sources) {
 		log.info(`${repo}: not using the cache, as the code that builds the history, its dependencies, or Node.js changed`);
 		return empty;
 	}
-	const head = await head_of(repo);
-	const outputs = stored.head !== undefined && stored.head === head ? new Map(stored.outputs) : new Map<string, OutputRecord>();
-	if (outputs.size === 0 && stored.outputs.length > 0) {
+	let outputs = new Map(stored.outputs);
+	if (stored.head !== head) {
 		log.info(`${repo}: not using the cached outputs, as main moved from ${stored.head} to ${head}`);
+		outputs = new Map();
 	}
 	const tables = new Map(stored.tables.map(([path, table]) => [path, map_per_version(table, delta_decode)]));
 	log.info(`${repo}: cache has identities for ${stored.versions.length} versions and ${outputs.size} outputs`);
-	return { versions: stored.versions, tables, outputs };
+	return { sources, head, versions: stored.versions, tables, outputs };
 }
 
 /**
- * Stores the cache, with the commit that main points at now.
  * @param repo a history's git repository, which exists
- * @param cache what to keep; each output must be in the history
+ * @param cache what to keep, with each output in the history at cache.head
  */
 export async function save_cache(repo: string, cache: Cache): Promise<void> {
 	for (const table of cache.tables.values()) {
 		A.eq(table.per_version.length, cache.versions.length, () => `${repo}: an identity table covers other versions than the cache`);
 	}
 	const stored: Stored = {
-		sources: await sources_digest(),
-		head:    await head_of(repo),
+		sources:  cache.sources,
+		head:     cache.head,
 		versions: cache.versions,
-		tables:  [...cache.tables].map(([path, table]) => [path, map_per_version(table, delta_encode)]),
-		outputs: [...cache.outputs],
+		tables:   [...cache.tables].map(([path, table]) => [path, map_per_version(table, delta_encode)]),
+		outputs:  [...cache.outputs],
 	};
-	const path = join(repo, ".git", CACHE_FILE);
-	await writeFile(`${path}.tmp`, zstdCompressSync(serialize(stored)));
-	await rename(`${path}.tmp`, path);
+	const path = await cache_path(repo);
+	// Unique, so that two builds don't write one file
+	const temporary = `${path}.${process.pid}.tmp`;
+	await writeFile(temporary, zstdCompressSync(serialize(stored)));
+	await rename(temporary, path);
 }

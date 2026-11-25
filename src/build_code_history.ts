@@ -457,7 +457,7 @@ async function commit_versions(versions: readonly Version[], tables: Map<string,
 		in_flight.push(committed);
 	}
 	await committed;
-	await writer.close();
+	cache.head    = await writer.close();
 	cache.outputs = outputs;
 	log.info(`${reused} of ${outputs.size} outputs from the cache`);
 }
