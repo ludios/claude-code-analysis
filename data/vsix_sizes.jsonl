@@ -2495,3 +2495,11 @@
 {"vsix_file":"2.1.331-darwin-x64.vsix","platform":"darwin-x64","version":"2.1.331","release_date":"2026-11-23T21:49:26.177Z","vsix_size":184917091,"extension_js_size":3295865,"claude_size":396717152}
 {"vsix_file":"2.1.331-win32-x64.vsix","platform":"win32-x64","version":"2.1.331","release_date":"2026-11-23T21:49:52.103Z","vsix_size":192127080,"extension_js_size":3295865,"claude_size":405798560}
 {"vsix_file":"2.1.331-linux-x64.vsix","platform":"linux-x64","version":"2.1.331","release_date":"2026-11-23T21:49:59.507Z","vsix_size":189029412,"extension_js_size":3295865,"claude_size":398622992}
+{"vsix_file":"2.1.332-alpine-arm64.vsix","platform":"alpine-arm64","version":"2.1.332","release_date":"2026-11-25T01:44:32.343Z","vsix_size":179985536,"extension_js_size":3289290,"claude_size":373170864}
+{"vsix_file":"2.1.332-linux-arm64.vsix","platform":"linux-arm64","version":"2.1.332","release_date":"2026-11-25T01:45:07.433Z","vsix_size":188394679,"extension_js_size":3289290,"claude_size":385475840}
+{"vsix_file":"2.1.332-linux-x64.vsix","platform":"linux-x64","version":"2.1.332","release_date":"2026-11-25T01:46:01.607Z","vsix_size":190558200,"extension_js_size":3289290,"claude_size":402325736}
+{"vsix_file":"2.1.332-darwin-x64.vsix","platform":"darwin-x64","version":"2.1.332","release_date":"2026-11-25T01:46:28.867Z","vsix_size":185333428,"extension_js_size":3289290,"claude_size":397278064}
+{"vsix_file":"2.1.332-alpine-x64.vsix","platform":"alpine-x64","version":"2.1.332","release_date":"2026-11-25T01:47:59.387Z","vsix_size":181695759,"extension_js_size":3289290,"claude_size":386855640}
+{"vsix_file":"2.1.332-win32-arm64.vsix","platform":"win32-arm64","version":"2.1.332","release_date":"2026-11-25T01:48:32.22Z","vsix_size":187920921,"extension_js_size":3289290,"claude_size":389167264}
+{"vsix_file":"2.1.332-darwin-arm64.vsix","platform":"darwin-arm64","version":"2.1.332","release_date":"2026-11-25T01:50:41.01Z","vsix_size":178959772,"extension_js_size":3289290,"claude_size":383795280}
+{"vsix_file":"2.1.332-win32-x64.vsix","platform":"win32-x64","version":"2.1.332","release_date":"2026-11-25T01:52:16.703Z","vsix_size":191175279,"extension_js_size":3289290,"claude_size":403083424}

@@ -299,3 +299,4 @@
 {"version":"2.1.329","platform":"linux-x64","release_date":"2026-11-19T22:47:07.887Z","file_size":377545232,"runtime":152947670,"bytecode":144942784,"js_bundle":64229353,"native_addons":1565088,"vendored_assets":3076728,"other":10783609}
 {"version":"2.1.330","platform":"linux-x64","release_date":"2026-11-20T22:48:53.863Z","file_size":381121040,"runtime":152946991,"bytecode":146599760,"js_bundle":65599645,"native_addons":1565088,"vendored_assets":3094324,"other":11315232}
 {"version":"2.1.331","platform":"linux-x64","release_date":"2026-11-23T21:49:59.507Z","file_size":398622992,"runtime":166201905,"bytecode":148925480,"js_bundle":66994415,"native_addons":1565088,"vendored_assets":3188766,"other":11747338}
+{"version":"2.1.332","platform":"linux-x64","release_date":"2026-11-25T01:46:01.607Z","file_size":402325736,"runtime":166371823,"bytecode":150544488,"js_bundle":68438466,"native_addons":1565088,"vendored_assets":3204330,"other":12201541}
