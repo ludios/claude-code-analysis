@@ -430,6 +430,8 @@ class BundleNamer {
 	 * @param dry_run whether to only say what would be asked
 	 */
 	constructor(path: string, analysis: Analysis, names: Map<string, string>, budget: { usd: number }, dry_run: boolean) {
+		const description = DESCRIPTIONS.get(path);
+		A(description !== undefined, () => `DESCRIPTIONS has no ${path}`);
 		this.#path     = path;
 		this.#analysis = analysis;
 		this.#names    = names;
@@ -437,7 +439,7 @@ class BundleNamer {
 		this.#dry_run  = dry_run;
 		this.#keys     = binding_keys(prepare(analysis));
 		this.#prefix   = placeholder_prefix(analysis);
-		this.#system   = system_prompt(DESCRIPTIONS.get(path)!, this.#prefix);
+		this.#system   = system_prompt(description, this.#prefix);
 	}
 
 	/**
