@@ -58,9 +58,9 @@ const LONG_STRING = 160;
 /** What each bundle is, for the prompt. */
 const DESCRIPTIONS = new Map([
 	["extension.js",      "the extension host's code, which runs in Node.js and connects VS Code with the Claude Code CLI"],
-	["webview/index.js",  "the code of the chat panel's webview, a React app bundled with libraries such as React and marked"],
+	["webview/index.js",  "the code of the chat panel's webview, a React app bundled with libraries such as React and react-markdown"],
 	["webview/monaco.js", "the Monaco code editor, bundled as a module that the chat panel's webview imports when it first uses Monaco, e.g. to highlight code"],
-	["webview/math.js",   "KaTeX and the Markdown parser's math syntax, bundled as a module that the chat panel's webview imports when it first shows math"],
+	["webview/math.js",   "KaTeX, micromark's extension for math between dollar signs, and hast-util-from-html-isomorphic, bundled as a module that the chat panel's webview imports soon after it starts, if math rendering is on"],
 ]);
 /**
  * @param prefix the placeholders' prefix, e.g. "_"
