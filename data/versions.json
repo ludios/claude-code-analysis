@@ -14932,5 +14932,53 @@
 		"platform": "win32-arm64",
 		"last_updated": "2026-11-20T22:51:02.12Z",
 		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.330/1795214099433/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "alpine-x64",
+		"last_updated": "2026-11-23T21:45:05.847Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469583633/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "alpine-arm64",
+		"last_updated": "2026-11-23T21:45:16.54Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469562196/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "linux-arm64",
+		"last_updated": "2026-11-23T21:47:22.99Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469667664/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "darwin-arm64",
+		"last_updated": "2026-11-23T21:47:42.567Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469608237/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "win32-arm64",
+		"last_updated": "2026-11-23T21:48:29.12Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469733589/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "darwin-x64",
+		"last_updated": "2026-11-23T21:49:26.177Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469636852/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "win32-x64",
+		"last_updated": "2026-11-23T21:49:52.103Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469767654/Microsoft.VisualStudio.Services.VSIXPackage"
+	},
+	{
+		"version": "2.1.331",
+		"platform": "linux-x64",
+		"last_updated": "2026-11-23T21:49:59.507Z",
+		"vsix_url": "https://anthropic.gallerycdn.vsassets.io/extensions/anthropic/claude-code/2.1.331/1795469702681/Microsoft.VisualStudio.Services.VSIXPackage"
 	}
 ]

@@ -2487,3 +2487,11 @@
 {"vsix_file":"2.1.330-linux-x64.vsix","platform":"linux-x64","version":"2.1.330","release_date":"2026-11-20T22:48:53.863Z","vsix_size":179983914,"extension_js_size":3291004,"claude_size":381121040}
 {"vsix_file":"2.1.330-darwin-x64.vsix","platform":"darwin-x64","version":"2.1.330","release_date":"2026-11-20T22:49:09.017Z","vsix_size":175654743,"extension_js_size":3291004,"claude_size":378707584}
 {"vsix_file":"2.1.330-win32-arm64.vsix","platform":"win32-arm64","version":"2.1.330","release_date":"2026-11-20T22:51:02.12Z","vsix_size":176806422,"extension_js_size":3291004,"claude_size":369760416}
+{"vsix_file":"2.1.331-alpine-x64.vsix","platform":"alpine-x64","version":"2.1.331","release_date":"2026-11-23T21:45:05.847Z","vsix_size":180175294,"extension_js_size":3295865,"claude_size":383247112}
+{"vsix_file":"2.1.331-alpine-arm64.vsix","platform":"alpine-arm64","version":"2.1.331","release_date":"2026-11-23T21:45:16.54Z","vsix_size":180591442,"extension_js_size":3295865,"claude_size":380261080}
+{"vsix_file":"2.1.331-linux-arm64.vsix","platform":"linux-arm64","version":"2.1.331","release_date":"2026-11-23T21:47:22.99Z","vsix_size":190051779,"extension_js_size":3295865,"claude_size":397534392}
+{"vsix_file":"2.1.331-darwin-arm64.vsix","platform":"darwin-arm64","version":"2.1.331","release_date":"2026-11-23T21:47:42.567Z","vsix_size":177984959,"extension_js_size":3295865,"claude_size":381464176}
+{"vsix_file":"2.1.331-win32-arm64.vsix","platform":"win32-arm64","version":"2.1.331","release_date":"2026-11-23T21:48:29.12Z","vsix_size":185783778,"extension_js_size":3295865,"claude_size":386963616}
+{"vsix_file":"2.1.331-darwin-x64.vsix","platform":"darwin-x64","version":"2.1.331","release_date":"2026-11-23T21:49:26.177Z","vsix_size":184917091,"extension_js_size":3295865,"claude_size":396717152}
+{"vsix_file":"2.1.331-win32-x64.vsix","platform":"win32-x64","version":"2.1.331","release_date":"2026-11-23T21:49:52.103Z","vsix_size":192127080,"extension_js_size":3295865,"claude_size":405798560}
+{"vsix_file":"2.1.331-linux-x64.vsix","platform":"linux-x64","version":"2.1.331","release_date":"2026-11-23T21:49:59.507Z","vsix_size":189029412,"extension_js_size":3295865,"claude_size":398622992}
