@@ -16,7 +16,7 @@ import { A } from "ayy";
 
 /** How the host runs a file: Node.js require()s extension.js, the webview
  * loads index.js with <script type="module">, and index.js loads monaco.js
- * with import(). */
+ * and math.js with import(). */
 export type SourceType = "commonjs" | "module";
 
 /** How a binding is declared; "private" is a class's private name (`#x`). */

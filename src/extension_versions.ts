@@ -17,6 +17,7 @@ export const BUNDLES = new Map<string, SourceType>([
 	["extension.js",      "commonjs"],
 	["webview/index.js",  "module"],
 	["webview/monaco.js", "module"],
+	["webview/math.js",   "module"],
 ]);
 /** Other files to read, by path in the extension. */
 const TEXT_FILE = /\.(css|json|md|svg)$/i;
