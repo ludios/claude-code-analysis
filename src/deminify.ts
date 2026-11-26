@@ -14,9 +14,8 @@ import type { ParserOptions, Program } from "oxc-parser";
 import { format } from "oxfmt";
 import { A } from "ayy";
 
-/** How the host runs a file: Node.js require()s extension.js, the webview
- * loads index.js with <script type="module">, and index.js loads monaco.js
- * and math.js with import(). */
+/** How the host runs a file: as a CommonJS module, which Node.js require()s,
+ * or as an ES module, which a <script type="module"> or an import() loads. */
 export type SourceType = "commonjs" | "module";
 
 /** How a binding is declared; "private" is a class's private name (`#x`). */

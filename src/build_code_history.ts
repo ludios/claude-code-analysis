@@ -2,9 +2,8 @@
 // Claude Code extension for VS Code, dated at the version's release and
 // tagged with the version, e.g. `git diff 2.1.329 2.1.330`. Each commit holds
 // the extension's text files, laid out as in the installed extension: the
-// bundles (extension.js, webview/index.js, webview/monaco.js from 2.1.331 on,
-// and webview/math.js from 2.1.332 on) deminified, the stylesheets formatted,
-// and the rest (package.json, ...) as they are.
+// bundles (BUNDLES in extension_versions.ts) deminified, the stylesheets
+// formatted, and the rest (package.json, ...) as they are.
 //
 // Deminifying renames every binding (declared name) of a bundle and formats
 // the code. A binding keeps its name from version to version, even though the
@@ -258,8 +257,8 @@ async function assign_identities(versions: readonly Version[], cache: Cache, poo
 		}
 	}
 	// As many versions ahead as there are workers, up to MAX_LOOKAHEAD: a
-	// version is 1 to 3 tasks, and the slowest task of the version being
-	// worked on holds up the window.
+	// version is one task per bundle, and the slowest task of the version
+	// being worked on holds up the window.
 	const next = prefetching(versions.slice(reused), Math.min(pool.size, MAX_LOOKAHEAD), async (version) => {
 		const files = await read_files(version);
 		const prepared = new Map<string, Prepared>();
@@ -364,7 +363,8 @@ interface ReadAhead {
  * @param writer where the history goes, which this closes
  */
 async function commit_versions(versions: readonly Version[], tables: Map<string, Identities>, cache: Cache, pool: WorkerPool, writer: HistoryWriter): Promise<void> {
-	// As in assign_identities, though a version is 2 to 8 tasks here
+	// As in assign_identities, though here a version is up to two tasks per
+	// bundle and one per stylesheet
 	const lookahead = Math.min(pool.size, MAX_LOOKAHEAD);
 	/** For each bundle path, the last version whose bundle to analyze as soon
 	 * as it is read, even where the cache has an output for it; past that, such

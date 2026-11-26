@@ -12,7 +12,9 @@ const VSIX_DIR    = "vsix";
 /** Packages to take a version's files from, most preferred first; every
  * platform's package has the same JavaScript. */
 const PREFERRED_PLATFORMS = ["linux-x64", "universal"];
-/** The bundles, by path in the extension, and how the host runs each. */
+/** The bundles, by path in the extension, and how the host runs each:
+ * Node.js require()s extension.js, the webview loads index.js with
+ * <script type="module">, and index.js loads the others with import(). */
 export const BUNDLES = new Map<string, SourceType>([
 	["extension.js",      "commonjs"],
 	["webview/index.js",  "module"],
